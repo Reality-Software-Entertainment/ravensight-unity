@@ -64,8 +64,9 @@ namespace RealitySE
         /// words, and reads as code: it is followed by "(" or " (", or comes
         /// right after "." or "::". A path has a "/", every piece between
         /// slashes is made of words, and it starts with "/", comes right after
-        /// "." (a host or file name), or is followed by "." and a letter, digit
-        /// or "[" (an extension; "[" keeps a second scrub the same).
+        /// "." (a host or file name), or is followed by an extension: "." and 1
+        /// to 6 letters or digits with none after them, or "." and "[" (which
+        /// keeps a second scrub the same).
         /// </summary>
         private static string ScrubLongRuns(string text)
         {
@@ -79,7 +80,7 @@ namespace RealitySE
                 int start = match.Index;
                 int end = start + match.Length;
                 bool evidence = (start >= 1 && text[start - 1] == '.')
-                    || (end + 1 < text.Length && text[end] == '.' && (IsAsciiLetterOrDigit(text[end + 1]) || text[end + 1] == '['));
+                    || IsExtensionAt(text, end);
                 bool code = (end < text.Length && text[end] == '(')
                     || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(')
                     || (start >= 1 && text[start - 1] == '.')
@@ -89,6 +90,23 @@ namespace RealitySE
             }
             output.Append(text, at, text.Length - at);
             return output.ToString();
+        }
+
+        /// <summary>
+        /// ^\.(?:[A-Za-z0-9]{1,6}(?![A-Za-z0-9])|\[) at <paramref name="at"/>: a dot,
+        /// then 1 to 6 letters or digits with no letter or digit after them, or
+        /// a dot then "[" (a run a scrub already made [token]).
+        /// </summary>
+        private static bool IsExtensionAt(string text, int at)
+        {
+            if (at + 1 >= text.Length || text[at] != '.') return false;
+            if (text[at + 1] == '[') return true;
+            int n = 0;
+            while (at + 1 + n < text.Length && IsAsciiLetterOrDigit(text[at + 1 + n]))
+            {
+                if (++n > 6) return false;
+            }
+            return n >= 1;
         }
 
         private static bool IsAsciiLetterOrDigit(char c)
