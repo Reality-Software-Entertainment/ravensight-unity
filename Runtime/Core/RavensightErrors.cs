@@ -42,8 +42,8 @@ namespace RealitySE
 
         private const RegexOptions Opts = RegexOptions.CultureInvariant;
 
-        // Order matters: a URL loses its query first, home paths go before the
-        // long run rule so the rest of the path survives.
+        // Order matters and is the server's: URL, Bearer, JWT, gt_, email,
+        // Windows home, Unix home, IPv4, IPv6, then long runs last.
         private static readonly Regex LongRunPattern = new Regex(@"[A-Za-z0-9+/=_-]{32,}", Opts);
         private static readonly char[] WordSeparators = { '_', '-' };
         private static readonly Regex Lower = new Regex(@"^[a-z0-9]+$", Opts);
@@ -134,6 +134,30 @@ namespace RealitySE
             return true;
         }
 
+        /// <summary>A path piece's words: as IsWords, but no part may be empty (no doubled, leading or trailing "_" or "-").</summary>
+        private static bool IsPathWords(string text)
+        {
+            string[] parts = text.Split(WordSeparators);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!IsWordPart(parts[i])) return false;
+            }
+            return true;
+        }
+
+        /// <summary>U+0300-036F, U+1AB0-1AFF, U+1DC0-1DFF, U+20D0-20FF, U+FE20-FE2F; each is one UTF-16 unit.</summary>
+        private static bool IsCombiningMark(char c)
+        {
+            return (c >= '\u0300' && c <= '\u036F') || (c >= '\u1AB0' && c <= '\u1AFF') || (c >= '\u1DC0' && c <= '\u1DFF')
+                || (c >= '\u20D0' && c <= '\u20FF') || (c >= '\uFE20' && c <= '\uFE2F');
+        }
+
+        /// <summary>"(" at <paramref name="at"/>, not followed by a combining mark (which fails closed).</summary>
+        private static bool IsCallAt(string text, int at)
+        {
+            return at < text.Length && text[at] == '(' && !(at + 1 < text.Length && IsCombiningMark(text[at + 1]));
+        }
+
         private static bool IsName(string run, string text, int start, int end)
         {
             for (int i = 0; i < run.Length; i++)
@@ -141,8 +165,7 @@ namespace RealitySE
                 if ((run[i] >= '0' && run[i] <= '9') || run[i] == '/') return false;
             }
             if (!IsWords(run)) return false;
-            bool call = (end < text.Length && text[end] == '(')
-                || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(');
+            bool call = IsCallAt(text, end) || (end < text.Length && text[end] == ' ' && IsCallAt(text, end + 1));
             bool member = (start >= 1 && text[start - 1] == '.')
                 || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
             return call || member;
@@ -170,7 +193,7 @@ namespace RealitySE
             for (int i = 0; i < pieces.Length; i++)
             {
                 if (pieces[i].Length == 0) continue;
-                if (pieces[i].Length >= MaxWord || !IsWords(pieces[i])) return false;
+                if (pieces[i].Length >= MaxWord || !IsPathWords(pieces[i])) return false;
             }
             return true;
         }
@@ -194,24 +217,24 @@ namespace RealitySE
             // A URL loses any user:password@ first.
             new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@", Opts),
             new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]*)[?#]\S*", Opts),
-            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             new Regex(@"\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
             new Regex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
             new Regex(@"\bgt_[A-Za-z0-9_]+", Opts),
+            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             // A home folder is the whole segment up to the next slash, quote,
             // <, >, ':' or end of line, spaces included (contract 5).
             new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]+", Opts | RegexOptions.IgnoreCase),
             new Regex(@"/Users/[^/\\'""<>:\r\n]+", Opts),
             new Regex(@"/home/[^/\\'""<>:\r\n]+", Opts),
-            // Runs of 32 or more: see LongRun, which keeps paths and names.
-            LongRunPattern,
             new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", Opts),
             Ipv6Pattern,
+            // Runs of 32 or more, last as on the server: see ScrubLongRuns.
+            LongRunPattern,
         };
 
         private static readonly string[] ScrubReplacements =
         {
-            "$1", "$1", "[email]", "[token]", "[token]", "[token]", "~", "~", "~", "[token]", "[ip]", "[ip]",
+            "$1", "$1", "[token]", "[token]", "[token]", "[email]", "~", "~", "~", "[ip]", "[ip]", "[token]",
         };
 
         private static readonly Regex[] TemplatePatterns =
