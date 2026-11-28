@@ -91,6 +91,8 @@ namespace RealitySE.Tests
                 string expected = RavensightJson.GetString(item, "out", null);
                 string actual = RavensightErrorRules.Scrub(input);
                 if (expected != actual) failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
+                string twice = RavensightErrorRules.Scrub(actual);
+                if (twice != actual) failures.Add(name + ": not idempotent, a second scrub gave \"" + twice + "\"");
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures));
         }

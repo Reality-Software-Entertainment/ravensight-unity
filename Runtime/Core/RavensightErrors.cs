@@ -55,16 +55,17 @@ namespace RealitySE
 
         /// <summary>
         /// Contract version 7. A run of 32 or more of [A-Za-z0-9+/=_-] becomes
-        /// [token] unless it is a name or a path. A word part is lowercase,
-        /// CamelCase, or an acronym of 1 to 6 capitals or digits, under 32
-        /// characters; outside an acronym its digits are one run of at most 4 at
-        /// its end (slot2, Level2, 2026), so abc123def456 is not a word. Text is
-        /// made of words when every part between "_" or "-" is empty or a word
-        /// part. A name has no digit and no "/", is made of words, and reads as
-        /// code: it is followed by "(" or " (", or comes right after "." or
-        /// "::". A path has a "/", every piece between slashes is empty or under
-        /// 32 characters and made of words, and it starts with "/" or is
-        /// followed by "." and a letter or digit (a file extension).
+        /// [token] unless it is a name or a path. A word part is lowercase under
+        /// 32 characters, CamelCase of any length, or an acronym of 1 to 6
+        /// capitals or digits; outside an acronym its digits are one run of at
+        /// most 4 at its end (slot2, Level2, 2026), so abc123def456 is not a
+        /// word. Text is made of words when every part between "_" or "-" is
+        /// empty or a word part. A name has no digit and no "/", is made of
+        /// words, and reads as code: it is followed by "(" or " (", or comes
+        /// right after "." or "::". A path has a "/", every piece between
+        /// slashes is made of words, and it starts with "/", comes right after
+        /// "." (a host or file name), or is followed by "." and a letter, digit
+        /// or "[" (an extension; "[" keeps a second scrub the same).
         /// </summary>
         private static string ScrubLongRuns(string text)
         {
@@ -77,12 +78,13 @@ namespace RealitySE
                 output.Append(text, at, match.Index - at);
                 int start = match.Index;
                 int end = start + match.Length;
-                bool extension = end + 1 < text.Length && text[end] == '.' && IsAsciiLetterOrDigit(text[end + 1]);
+                bool evidence = (start >= 1 && text[start - 1] == '.')
+                    || (end + 1 < text.Length && text[end] == '.' && (IsAsciiLetterOrDigit(text[end + 1]) || text[end + 1] == '['));
                 bool code = (end < text.Length && text[end] == '(')
                     || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(')
                     || (start >= 1 && text[start - 1] == '.')
                     || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
-                output.Append(KeepRun(match.Value, extension, code) ? match.Value : "[token]");
+                output.Append(KeepRun(match.Value, evidence, code) ? match.Value : "[token]");
                 at = end;
             }
             output.Append(text, at, text.Length - at);
@@ -94,8 +96,8 @@ namespace RealitySE
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         }
 
-        /// <summary>True when the run is a name in a code context, or a path with a leading "/" or an extension after it.</summary>
-        internal static bool KeepRun(string run, bool extensionAfter, bool readsAsCode)
+        /// <summary>True when the run is a name in a code context, or a path with a leading "/" or other path evidence.</summary>
+        internal static bool KeepRun(string run, bool pathEvidence, bool readsAsCode)
         {
             bool slash = run.IndexOf('/') >= 0;
             if (!slash)
@@ -106,11 +108,11 @@ namespace RealitySE
                 }
                 return readsAsCode && IsWords(run);
             }
-            if (run[0] != '/' && !extensionAfter) return false;
+            if (run[0] != '/' && !pathEvidence) return false;
             string[] pieces = run.Split('/');
             for (int i = 0; i < pieces.Length; i++)
             {
-                if (pieces[i].Length >= 32 || !IsWords(pieces[i])) return false;
+                if (!IsWords(pieces[i])) return false;
             }
             return true;
         }
@@ -122,11 +124,9 @@ namespace RealitySE
             {
                 string part = parts[p];
                 if (part.Length == 0) continue;
-                if (part.Length >= 32) return false;
-                bool word = false;
-                for (int w = 0; w < PathParts.Length && !word; w++) word = PathParts[w].IsMatch(part);
-                if (!word) return false;
-                if (!PathParts[2].IsMatch(part) && !DigitsAreATrailingNumber(part)) return false;
+                if (PathParts[2].IsMatch(part)) continue;
+                bool word = (part.Length < 32 && PathParts[0].IsMatch(part)) || PathParts[1].IsMatch(part);
+                if (!word || !DigitsAreATrailingNumber(part)) return false;
             }
             return true;
         }
