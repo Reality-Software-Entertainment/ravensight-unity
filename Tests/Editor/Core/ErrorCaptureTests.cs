@@ -80,6 +80,7 @@ namespace RealitySE.Tests
             string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ThisFile()), "scrub-vectors.json");
             List<object> cases = RavensightJson.GetArray(RavensightJson.Parse(System.IO.File.ReadAllText(path)), "cases");
             Assert.NotNull(cases);
+            Assert.Equal(7L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
             Assert.True(cases.Count >= 20);
             foreach (object item in cases)
             {
@@ -101,6 +102,20 @@ namespace RealitySE.Tests
             watch.Stop();
             Assert.True(scrubbed.Length <= RavensightErrorRules.MaxStackChars);
             Assert.True(watch.ElapsedMilliseconds < 1000, "took " + watch.ElapsedMilliseconds + " ms");
+        }
+
+        [Fact]
+        public void LongRunsWithAndWithoutSlashesScrubFast()
+        {
+            foreach (string unit in new[] { "a", "Ab_", "ab1/", "/ab1", "a/b.c" })
+            {
+                System.Text.StringBuilder hostile = new System.Text.StringBuilder();
+                while (hostile.Length < 200000) hostile.Append(unit);
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                RavensightErrorRules.Scrub(hostile.ToString(), 50000);
+                watch.Stop();
+                Assert.True(watch.ElapsedMilliseconds < 1000, unit + " took " + watch.ElapsedMilliseconds + " ms");
+            }
         }
 
         private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = "")
@@ -135,7 +150,7 @@ namespace RealitySE.Tests
         [Fact]
         public void TrailLinesAreFormattedFlatScrubbedAndCut()
         {
-            string line = RavensightErrorRules.TrailLine(1500, "info", "hello\nbob@example.com " + new string('x', 200));
+            string line = RavensightErrorRules.TrailLine(1500, "info", "hello\nbob@example.com " + new System.Text.StringBuilder().Insert(0, "x ", 100).ToString());
             Assert.True(line.StartsWith("+1500 info hello [email] x", System.StringComparison.Ordinal));
             Assert.Equal(120, line.Length);
         }
@@ -211,7 +226,7 @@ namespace RealitySE.Tests
         }
 
         [Fact]
-        public async Task ErrorAndAssertLinesAreLogSourceAtWarningWithEngineFramesTrimmed()
+        public async Task ErrorAndAssertLinesAreLogSourceAtErrorWithEngineFramesTrimmed()
         {
             Harness h = new Harness();
             RavensightClient client = await h.Started();
@@ -222,10 +237,11 @@ namespace RealitySE.Tests
             List<Dictionary<string, object>> sent = await SentErrors(h, client);
             Assert.Equal(2, sent.Count);
             Assert.Equal("log", (string)sent[0]["rs_source"]);
-            Assert.Equal("warning", (string)sent[0]["rs_severity"]);
+            Assert.Equal("error", (string)sent[0]["rs_severity"]);
             Assert.Equal("Error", (string)sent[0]["rs_error_type"]);
             Assert.Equal("PlayerController:Update () (at Assets/Scripts/PlayerController.cs:42)", (string)sent[0]["rs_stack"]);
             Assert.Equal("Assert", (string)sent[1]["rs_error_type"]);
+            Assert.Equal("error", (string)sent[1]["rs_severity"]);
         }
 
         [Fact]

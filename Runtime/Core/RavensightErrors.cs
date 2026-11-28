@@ -52,41 +52,73 @@ namespace RealitySE
             new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts),
             new Regex(@"^[A-Z0-9]{1,6}$", Opts),
         };
-        private static readonly MatchEvaluator LongRunEvaluator = LongRun;
 
         /// <summary>
-        /// A run of 32 or more of [A-Za-z0-9+/=_-] becomes [token] when it holds
-        /// a digit, unless it is a path: it has a "/" and every piece between
-        /// slashes is empty or a path word under 32 characters: one or more parts
-        /// joined by "_" or "-", each lowercase, CamelCase, or an acronym of 1 to
-        /// 6 capitals or digits.
+        /// Contract version 7. A run of 32 or more of [A-Za-z0-9+/=_-] becomes
+        /// [token] unless it is a name or a path. Text is made of words when
+        /// every part between "_" or "-" is empty or a word part under 32
+        /// characters: lowercase, CamelCase, or an acronym of 1 to 6 capitals or
+        /// digits. A name has no digit and no "/" and is made of words. A path
+        /// has a "/", every piece between slashes is empty or under 32 characters
+        /// and made of words, and it starts with "/" or is followed by "." and a
+        /// letter or digit (a file extension). A secret is a token with or
+        /// without a digit or slashes.
         /// </summary>
-        private static string LongRun(Match match)
+        private static string ScrubLongRuns(string text)
         {
-            string run = match.Value;
-            bool digit = false;
-            for (int i = 0; i < run.Length && !digit; i++) digit = run[i] >= '0' && run[i] <= '9';
-            if (!digit || IsPathRun(run)) return run;
-            return "[token]";
+            MatchCollection matches = LongRunPattern.Matches(text);
+            if (matches.Count == 0) return text;
+            System.Text.StringBuilder output = new System.Text.StringBuilder(text.Length);
+            int at = 0;
+            foreach (Match match in matches)
+            {
+                output.Append(text, at, match.Index - at);
+                int end = match.Index + match.Length;
+                bool extension = end + 1 < text.Length && text[end] == '.' && IsAsciiLetterOrDigit(text[end + 1]);
+                output.Append(KeepRun(match.Value, extension) ? match.Value : "[token]");
+                at = end;
+            }
+            output.Append(text, at, text.Length - at);
+            return output.ToString();
         }
 
-        private static bool IsPathRun(string run)
+        private static bool IsAsciiLetterOrDigit(char c)
         {
-            if (run.IndexOf('/') < 0) return false;
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        }
+
+        /// <summary>True when the run is a name, or a path with a leading "/" or an extension after it.</summary>
+        internal static bool KeepRun(string run, bool extensionAfter)
+        {
+            bool slash = run.IndexOf('/') >= 0;
+            if (!slash)
+            {
+                for (int i = 0; i < run.Length; i++)
+                {
+                    if (run[i] >= '0' && run[i] <= '9') return false;
+                }
+                return IsWords(run);
+            }
+            if (run[0] != '/' && !extensionAfter) return false;
             string[] pieces = run.Split('/');
             for (int i = 0; i < pieces.Length; i++)
             {
-                string piece = pieces[i];
-                if (piece.Length == 0) continue;
-                if (piece.Length >= 32) return false;
-                string[] parts = piece.Split(PathPartSeparators);
-                for (int p = 0; p < parts.Length; p++)
-                {
-                    if (parts[p].Length == 0) return false;
-                    bool word = false;
-                    for (int w = 0; w < PathParts.Length && !word; w++) word = PathParts[w].IsMatch(parts[p]);
-                    if (!word) return false;
-                }
+                if (pieces[i].Length >= 32 || !IsWords(pieces[i])) return false;
+            }
+            return true;
+        }
+
+        private static bool IsWords(string text)
+        {
+            string[] parts = text.Split(PathPartSeparators);
+            for (int p = 0; p < parts.Length; p++)
+            {
+                string part = parts[p];
+                if (part.Length == 0) continue;
+                if (part.Length >= 32) return false;
+                bool word = false;
+                for (int w = 0; w < PathParts.Length && !word; w++) word = PathParts[w].IsMatch(part);
+                if (!word) return false;
             }
             return true;
         }
@@ -155,7 +187,7 @@ namespace RealitySE
             string output = text;
             for (int i = 0; i < ScrubPatterns.Length; i++)
             {
-                if (ScrubPatterns[i] == LongRunPattern) output = LongRunPattern.Replace(output, LongRunEvaluator);
+                if (ScrubPatterns[i] == LongRunPattern) output = ScrubLongRuns(output);
                 else if (ScrubPatterns[i] == Ipv6Pattern) output = Ipv6Pattern.Replace(output, Ipv6Evaluator);
                 else output = ScrubPatterns[i].Replace(output, ScrubReplacements[i]);
             }
@@ -653,8 +685,8 @@ namespace RealitySE
         /// Main thread: one entry from the engine's log or exception hooks.
         /// Info and warning lines feed the trail only. Exceptions are
         /// <c>uncaught</c> at <c>error</c>; error and assert lines are
-        /// <c>log</c> at <c>warning</c>, as the contract sets for a console
-        /// error. The SDK's own lines and stacks are dropped. Returns true
+        /// <c>log</c> at <c>error</c>, as the contract sets for a log line at
+        /// error level (contract version 7, Godot's mapping). The SDK's own lines and stacks are dropped. Returns true
         /// when an event was queued.
         /// </summary>
         public bool ProcessLog(RavensightLogEntry entry)
@@ -695,7 +727,7 @@ namespace RealitySE
                 type = entry.Level == RavensightLogLevel.Assert ? "Assert" : "Error";
                 message = (entry.Text ?? "").Trim();
                 source = RavensightErrorRules.SourceLog;
-                severity = RavensightTyped.Warning;
+                severity = RavensightTyped.Error;
                 origin = "log";
             }
             return CaptureError(source, severity, type, message, entry.Stack, origin);
