@@ -623,9 +623,10 @@ full a captured error is dropped first. A `413` answer is handled like a
 What is never sent: before queueing, the message and stack are scrubbed on
 the device. Emails become `[email]`; bearer tokens, JWTs, `gt_` keys and runs
 of 32 or more base64 or hex characters become `[token]`, with or without a
-digit, unless the run is a name made of ordinary words with no digit, or a
-file path made of ordinary words that starts with `/` or ends in a file
-extension; IPv4
+digit, unless the run is a code name made of ordinary words with no digit
+(followed by `(` or right after `.` or `::`), or a file path made of
+ordinary words that starts with `/` or ends in a file extension (a word
+holds at most one number of up to 4 digits, at its end); IPv4
 and IPv6 addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the whole
 name, spaces included; URLs lose any `user:password@`, their query and fragment. An IPv6 match

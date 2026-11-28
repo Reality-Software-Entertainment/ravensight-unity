@@ -58,7 +58,8 @@ namespace RealitySE.Tests
         [InlineData("jwt eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl end", "jwt [token] end")]
         [InlineData("key gt_live_abcdef123 end", "key [token] end")]
         [InlineData("run 0123456789abcdef0123456789abcdef!", "run [token]!")]
-        [InlineData("at handle_the_very_long_snake_case_function_name_here", "at handle_the_very_long_snake_case_function_name_here")]
+        [InlineData("at handle_the_very_long_snake_case_function_name_here (game.cs:3)", "at handle_the_very_long_snake_case_function_name_here (game.cs:3)")]
+        [InlineData("at handle_the_very_long_snake_case_function_name_here", "at [token]")]
         [InlineData("key sk9aB3cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4y end", "key [token] end")]
         [InlineData("at Assets/Scripts/Inventory2/InventoryControllerBehaviour.cs:42", "at Assets/Scripts/Inventory2/InventoryControllerBehaviour.cs:42")]
         [InlineData("aws wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY1 leaked", "aws [token] leaked")]
@@ -82,14 +83,16 @@ namespace RealitySE.Tests
             Assert.NotNull(cases);
             Assert.Equal(7L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
             Assert.True(cases.Count >= 20);
+            List<string> failures = new List<string>();
             foreach (object item in cases)
             {
                 string name = RavensightJson.GetString(item, "name", "");
                 string input = RavensightJson.GetString(item, "in", null);
                 string expected = RavensightJson.GetString(item, "out", null);
                 string actual = RavensightErrorRules.Scrub(input);
-                Assert.True(expected == actual, name + ": expected \"" + expected + "\", got \"" + actual + "\"");
+                if (expected != actual) failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
             }
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
         }
 
         [Fact]

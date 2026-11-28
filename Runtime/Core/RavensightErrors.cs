@@ -55,14 +55,16 @@ namespace RealitySE
 
         /// <summary>
         /// Contract version 7. A run of 32 or more of [A-Za-z0-9+/=_-] becomes
-        /// [token] unless it is a name or a path. Text is made of words when
-        /// every part between "_" or "-" is empty or a word part under 32
-        /// characters: lowercase, CamelCase, or an acronym of 1 to 6 capitals or
-        /// digits. A name has no digit and no "/" and is made of words. A path
-        /// has a "/", every piece between slashes is empty or under 32 characters
-        /// and made of words, and it starts with "/" or is followed by "." and a
-        /// letter or digit (a file extension). A secret is a token with or
-        /// without a digit or slashes.
+        /// [token] unless it is a name or a path. A word part is lowercase,
+        /// CamelCase, or an acronym of 1 to 6 capitals or digits, under 32
+        /// characters; outside an acronym its digits are one run of at most 4 at
+        /// its end (slot2, Level2, 2026), so abc123def456 is not a word. Text is
+        /// made of words when every part between "_" or "-" is empty or a word
+        /// part. A name has no digit and no "/", is made of words, and reads as
+        /// code: it is followed by "(" or " (", or comes right after "." or
+        /// "::". A path has a "/", every piece between slashes is empty or under
+        /// 32 characters and made of words, and it starts with "/" or is
+        /// followed by "." and a letter or digit (a file extension).
         /// </summary>
         private static string ScrubLongRuns(string text)
         {
@@ -73,9 +75,14 @@ namespace RealitySE
             foreach (Match match in matches)
             {
                 output.Append(text, at, match.Index - at);
-                int end = match.Index + match.Length;
+                int start = match.Index;
+                int end = start + match.Length;
                 bool extension = end + 1 < text.Length && text[end] == '.' && IsAsciiLetterOrDigit(text[end + 1]);
-                output.Append(KeepRun(match.Value, extension) ? match.Value : "[token]");
+                bool code = (end < text.Length && text[end] == '(')
+                    || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(')
+                    || (start >= 1 && text[start - 1] == '.')
+                    || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
+                output.Append(KeepRun(match.Value, extension, code) ? match.Value : "[token]");
                 at = end;
             }
             output.Append(text, at, text.Length - at);
@@ -87,8 +94,8 @@ namespace RealitySE
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         }
 
-        /// <summary>True when the run is a name, or a path with a leading "/" or an extension after it.</summary>
-        internal static bool KeepRun(string run, bool extensionAfter)
+        /// <summary>True when the run is a name in a code context, or a path with a leading "/" or an extension after it.</summary>
+        internal static bool KeepRun(string run, bool extensionAfter, bool readsAsCode)
         {
             bool slash = run.IndexOf('/') >= 0;
             if (!slash)
@@ -97,7 +104,7 @@ namespace RealitySE
                 {
                     if (run[i] >= '0' && run[i] <= '9') return false;
                 }
-                return IsWords(run);
+                return readsAsCode && IsWords(run);
             }
             if (run[0] != '/' && !extensionAfter) return false;
             string[] pieces = run.Split('/');
@@ -119,6 +126,20 @@ namespace RealitySE
                 bool word = false;
                 for (int w = 0; w < PathParts.Length && !word; w++) word = PathParts[w].IsMatch(part);
                 if (!word) return false;
+                if (!PathParts[2].IsMatch(part) && !DigitsAreATrailingNumber(part)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>^[^0-9]*[0-9]{0,4}$: no digit, or one run of at most 4 digits at the end.</summary>
+        private static bool DigitsAreATrailingNumber(string part)
+        {
+            int first = 0;
+            while (first < part.Length && (part[first] < '0' || part[first] > '9')) first++;
+            if (part.Length - first > 4) return false;
+            for (int i = first; i < part.Length; i++)
+            {
+                if (part[i] < '0' || part[i] > '9') return false;
             }
             return true;
         }
