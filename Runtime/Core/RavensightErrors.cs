@@ -45,28 +45,27 @@ namespace RealitySE
         // Order matters: a URL loses its query first, home paths go before the
         // long run rule so the rest of the path survives.
         private static readonly Regex LongRunPattern = new Regex(@"[A-Za-z0-9+/=_-]{32,}", Opts);
-        private static readonly char[] PathPartSeparators = { '_', '-' };
-        private static readonly Regex[] PathParts =
-        {
-            new Regex(@"^[a-z0-9]+$", Opts),
-            new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts),
-            new Regex(@"^[A-Z0-9]{1,6}$", Opts),
-        };
+        private static readonly char[] WordSeparators = { '_', '-' };
+        private static readonly Regex Lower = new Regex(@"^[a-z0-9]+$", Opts);
+        private static readonly Regex Camel = new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts);
+        private static readonly Regex Acronym = new Regex(@"^[A-Z0-9]{1,6}$", Opts);
+        private const int MaxWord = 32;
 
         /// <summary>
-        /// Contract version 7. A run of 32 or more of [A-Za-z0-9+/=_-] becomes
-        /// [token] unless it is a name or a path. A word part is lowercase under
-        /// 32 characters, CamelCase of any length, or an acronym of 1 to 6
-        /// capitals or digits; outside an acronym its digits are one run of at
-        /// most 4 at its end (slot2, Level2, 2026), so abc123def456 is not a
-        /// word. Text is made of words when every part between "_" or "-" is
-        /// empty or a word part. A name has no digit and no "/", is made of
-        /// words, and reads as code: it is followed by "(" or " (", or comes
-        /// right after "." or "::". A path has a "/", every piece between
-        /// slashes is made of words, and it starts with "/", comes right after
-        /// "." (a host or file name), or is followed by an extension: "." and 1
-        /// to 6 letters or digits with none after them, or "." and "[" (which
-        /// keeps a second scrub the same).
+        /// Contract version 7, ported from the server's errorScrub.js rule 6.
+        /// A run of 32 or more of [A-Za-z0-9+/=_-] becomes [token] unless it is
+        /// a name or a path; scrubbing wins on doubt. A word part is lowercase,
+        /// CamelCase or an acronym (1 to 6 capitals or digits), always under 32
+        /// characters; its digits are one run of at most 4 at its end, and an
+        /// acronym with both a capital and a digit is at most 3 characters
+        /// (slot2, 2026, UE5; not abc123def456 or AB12). Text is made of words
+        /// when every "_" or "-" part is empty or a word part. A name has no
+        /// digit and no "/", is made of words, and reads as code: followed by
+        /// "(" or " (", or right after "." or "::". A path has a "/", every "/"
+        /// piece is empty or under 32 characters and made of words, and either
+        /// starts with "/" or is followed by an extension: "." and 1 to 6
+        /// letters or digits, then the end or a character outside the run
+        /// alphabet.
         /// </summary>
         private static string ScrubLongRuns(string text)
         {
@@ -76,37 +75,21 @@ namespace RealitySE
             int at = 0;
             foreach (Match match in matches)
             {
-                output.Append(text, at, match.Index - at);
                 int start = match.Index;
                 int end = start + match.Length;
-                bool evidence = (start >= 1 && text[start - 1] == '.')
-                    || IsExtensionAt(text, end);
-                bool code = (end < text.Length && text[end] == '(')
-                    || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(')
-                    || (start >= 1 && text[start - 1] == '.')
-                    || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
-                output.Append(KeepRun(match.Value, evidence, code) ? match.Value : "[token]");
+                output.Append(text, at, start - at);
+                string run = match.Value;
+                bool keep = IsName(run, text, start, end) || IsPath(run, text, end);
+                output.Append(keep ? run : "[token]");
                 at = end;
             }
             output.Append(text, at, text.Length - at);
             return output.ToString();
         }
 
-        /// <summary>
-        /// ^\.(?:[A-Za-z0-9]{1,6}(?![A-Za-z0-9])|\[) at <paramref name="at"/>: a dot,
-        /// then 1 to 6 letters or digits with no letter or digit after them, or
-        /// a dot then "[" (a run a scrub already made [token]).
-        /// </summary>
-        private static bool IsExtensionAt(string text, int at)
+        private static bool IsRunChar(char c)
         {
-            if (at + 1 >= text.Length || text[at] != '.') return false;
-            if (text[at + 1] == '[') return true;
-            int n = 0;
-            while (at + 1 + n < text.Length && IsAsciiLetterOrDigit(text[at + 1 + n]))
-            {
-                if (++n > 6) return false;
-            }
-            return n >= 1;
+            return IsAsciiLetterOrDigit(c) || c == '+' || c == '/' || c == '=' || c == '_' || c == '-';
         }
 
         private static bool IsAsciiLetterOrDigit(char c)
@@ -114,50 +97,80 @@ namespace RealitySE
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
         }
 
-        /// <summary>True when the run is a name in a code context, or a path with a leading "/" or other path evidence.</summary>
-        internal static bool KeepRun(string run, bool pathEvidence, bool readsAsCode)
+        private static bool IsWordPart(string part)
         {
-            bool slash = run.IndexOf('/') >= 0;
-            if (!slash)
-            {
-                for (int i = 0; i < run.Length; i++)
-                {
-                    if (run[i] >= '0' && run[i] <= '9') return false;
-                }
-                return readsAsCode && IsWords(run);
-            }
-            if (run[0] != '/' && !pathEvidence) return false;
-            string[] pieces = run.Split('/');
-            for (int i = 0; i < pieces.Length; i++)
-            {
-                if (!IsWords(pieces[i])) return false;
-            }
-            return true;
-        }
-
-        private static bool IsWords(string text)
-        {
-            string[] parts = text.Split(PathPartSeparators);
-            for (int p = 0; p < parts.Length; p++)
-            {
-                string part = parts[p];
-                if (part.Length == 0) continue;
-                if (PathParts[2].IsMatch(part)) continue;
-                bool word = (part.Length < 32 && PathParts[0].IsMatch(part)) || PathParts[1].IsMatch(part);
-                if (!word || !DigitsAreATrailingNumber(part)) return false;
-            }
-            return true;
-        }
-
-        /// <summary>^[^0-9]*[0-9]{0,4}$: no digit, or one run of at most 4 digits at the end.</summary>
-        private static bool DigitsAreATrailingNumber(string part)
-        {
+            if (part.Length >= MaxWord) return false;
+            bool acronym = Acronym.IsMatch(part);
+            if (!acronym && !Lower.IsMatch(part) && !Camel.IsMatch(part)) return false;
+            // ^[^0-9]*[0-9]{0,4}$
             int first = 0;
             while (first < part.Length && (part[first] < '0' || part[first] > '9')) first++;
             if (part.Length - first > 4) return false;
             for (int i = first; i < part.Length; i++)
             {
                 if (part[i] < '0' || part[i] > '9') return false;
+            }
+            if (acronym && part.Length > 3)
+            {
+                bool capital = false;
+                bool digit = false;
+                for (int i = 0; i < part.Length; i++)
+                {
+                    capital |= part[i] >= 'A' && part[i] <= 'Z';
+                    digit |= part[i] >= '0' && part[i] <= '9';
+                }
+                if (capital && digit) return false;
+            }
+            return true;
+        }
+
+        private static bool IsWords(string text)
+        {
+            string[] parts = text.Split(WordSeparators);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i].Length > 0 && !IsWordPart(parts[i])) return false;
+            }
+            return true;
+        }
+
+        private static bool IsName(string run, string text, int start, int end)
+        {
+            for (int i = 0; i < run.Length; i++)
+            {
+                if ((run[i] >= '0' && run[i] <= '9') || run[i] == '/') return false;
+            }
+            if (!IsWords(run)) return false;
+            bool call = (end < text.Length && text[end] == '(')
+                || (end + 1 < text.Length && text[end] == ' ' && text[end + 1] == '(');
+            bool member = (start >= 1 && text[start - 1] == '.')
+                || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
+            return call || member;
+        }
+
+        /// <summary>^\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9+/=_-]) at <paramref name="at"/>; reads at most 8 characters.</summary>
+        private static bool IsExtensionAt(string text, int at)
+        {
+            if (at >= text.Length || text[at] != '.') return false;
+            int n = 0;
+            while (at + 1 + n < text.Length && IsAsciiLetterOrDigit(text[at + 1 + n]))
+            {
+                if (++n > 6) return false;
+            }
+            if (n == 0) return false;
+            int next = at + 1 + n;
+            return next >= text.Length || !IsRunChar(text[next]);
+        }
+
+        private static bool IsPath(string run, string text, int end)
+        {
+            if (run.IndexOf('/') < 0) return false;
+            if (run[0] != '/' && !IsExtensionAt(text, end)) return false;
+            string[] pieces = run.Split('/');
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                if (pieces[i].Length == 0) continue;
+                if (pieces[i].Length >= MaxWord || !IsWords(pieces[i])) return false;
             }
             return true;
         }
