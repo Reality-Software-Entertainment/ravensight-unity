@@ -82,7 +82,7 @@ namespace RealitySE.Tests
             List<object> cases = RavensightJson.GetArray(RavensightJson.Parse(System.IO.File.ReadAllText(path)), "cases");
             Assert.NotNull(cases);
             Assert.Equal(7L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
-            Assert.True(cases.Count >= 20);
+            Assert.True(cases.Count >= 70, "the shared fixture has " + cases.Count + " cases, expected at least 70");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {
@@ -112,12 +112,12 @@ namespace RealitySE.Tests
         [Fact]
         public void LongRunsWithAndWithoutSlashesScrubFast()
         {
-            foreach (string unit in new[] { "a", "Ab_", "ab1/", "/ab1", "a/b.c" })
+            foreach (string unit in new[] { "a", "Ab_", "ab1/", "/ab1", "a/b.c", "http://a@b", "a://@@@@", "C:\\Users\\" })
             {
                 System.Text.StringBuilder hostile = new System.Text.StringBuilder();
                 while (hostile.Length < 200000) hostile.Append(unit);
                 System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-                RavensightErrorRules.Scrub(hostile.ToString(), 50000);
+                RavensightErrorRules.Scrub(hostile.ToString(), RavensightErrorRules.MaxStackChars);
                 watch.Stop();
                 Assert.True(watch.ElapsedMilliseconds < 1000, unit + " took " + watch.ElapsedMilliseconds + " ms");
             }

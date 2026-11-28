@@ -214,18 +214,20 @@ namespace RealitySE
 
         private static readonly Regex[] ScrubPatterns =
         {
-            // A URL loses any user:password@ first.
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@", Opts),
+            // A URL loses any user:password@ first, up to the last '@' before
+            // the path, as the server's (?:[^\s/?#'"<>]*@)? does.
+            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#'""<>]*@", Opts),
             new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]*)[?#]\S*", Opts),
             new Regex(@"\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
             new Regex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
             new Regex(@"\bgt_[A-Za-z0-9_]+", Opts),
             new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             // A home folder is the whole segment up to the next slash, quote,
-            // <, >, ':' or end of line, spaces included (contract 5).
-            new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]+", Opts | RegexOptions.IgnoreCase),
-            new Regex(@"/Users/[^/\\'""<>:\r\n]+", Opts),
-            new Regex(@"/home/[^/\\'""<>:\r\n]+", Opts),
+            // <, >, ':' or end of line, spaces included (contract 5). The name
+            // may be empty (C:\Users\/...), as on the server.
+            new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]*", Opts | RegexOptions.IgnoreCase),
+            new Regex(@"/Users/[^/\\'""<>:\r\n]*", Opts),
+            new Regex(@"/home/[^/\\'""<>:\r\n]*", Opts),
             new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", Opts),
             Ipv6Pattern,
             // Runs of 32 or more, last as on the server: see ScrubLongRuns.
