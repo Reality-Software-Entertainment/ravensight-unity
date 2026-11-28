@@ -112,15 +112,40 @@ namespace RealitySE.Tests
         [Fact]
         public void LongRunsWithAndWithoutSlashesScrubFast()
         {
+            // Rule 6 (long runs) is linear: 200,000 characters through the raw
+            // scrub, with no cut first.
+            foreach (string unit in new[] { "a", "Ab_", "ab1/", "/ab1", "a/b.c" })
+            {
+                string hostile = Hostile(unit);
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                RavensightErrorRules.Scrub(hostile);
+                watch.Stop();
+                Assert.True(watch.ElapsedMilliseconds < 1000, "raw " + unit + " took " + watch.ElapsedMilliseconds + " ms");
+            }
+        }
+
+        [Fact]
+        public void TwoHundredThousandCharacterFieldsScrubFastThroughTheCut()
+        {
+            // The field entry point cuts to 4 times the limit before scrubbing,
+            // which bounds the URL and home rules on hostile input.
             foreach (string unit in new[] { "a", "Ab_", "ab1/", "/ab1", "a/b.c", "http://a@b", "a://@@@@", "C:\\Users\\" })
             {
-                System.Text.StringBuilder hostile = new System.Text.StringBuilder();
-                while (hostile.Length < 200000) hostile.Append(unit);
+                string hostile = Hostile(unit);
+                Assert.True(hostile.Length >= 200000);
                 System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
-                RavensightErrorRules.Scrub(hostile.ToString(), RavensightErrorRules.MaxStackChars);
+                string scrubbed = RavensightErrorRules.Scrub(hostile, RavensightErrorRules.MaxStackChars);
                 watch.Stop();
-                Assert.True(watch.ElapsedMilliseconds < 1000, unit + " took " + watch.ElapsedMilliseconds + " ms");
+                Assert.True(scrubbed.Length <= RavensightErrorRules.MaxStackChars);
+                Assert.True(watch.ElapsedMilliseconds < 1000, "field " + unit + " took " + watch.ElapsedMilliseconds + " ms");
             }
+        }
+
+        private static string Hostile(string unit)
+        {
+            System.Text.StringBuilder hostile = new System.Text.StringBuilder();
+            while (hostile.Length < 200000) hostile.Append(unit);
+            return hostile.ToString();
         }
 
         private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = "")
