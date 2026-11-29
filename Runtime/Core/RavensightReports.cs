@@ -97,7 +97,7 @@ namespace RealitySE {
                     var form = await ReportCall(report,"POST","/"+Uri.EscapeDataString(id)+"/upload",new Dictionary<string,object>());
                     // Checked before any connection; the exact checked text is what is sent.
                     string url = RavensightJson.GetString(form,"url",null);
-                    if (!RavensightUploadHost.IsAllowed(url)) throw new RavensightException("Invalid upload URL","upload_failed",0);
+                    if (!RavensightUploadHost.IsAllowed(url)) throw new RavensightException("Invalid upload URL","invalid_upload",0);
                     var fields = form.ContainsKey("fields") ? form["fields"] as Dictionary<string,object> : null;
                     if (fields == null) throw new RavensightException("Missing upload fields","upload_failed",0);
                     string boundary = "rs"+Guid.NewGuid().ToString("N");

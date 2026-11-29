@@ -3,9 +3,13 @@
 ### Fixed
 
 * Screenshot uploads only go to Ravensight's own file host (or today's
-  storage host until the switch), and are refused before sending otherwise,
-  with the usual `upload_failed` error. The address that was checked is the
-  address that is sent. Uploads never follow a redirect.
+  storage host until the switch), and are refused before sending otherwise.
+  A refused address now fails with the error code `invalid_upload` (it was
+  `upload_failed`); any other answer than a 2xx, a redirect included, is
+  still `upload_failed`. The address that was checked is the address that
+  is sent. Uploads never follow a redirect (on WebGL the browser follows
+  redirects by itself, which the SDK cannot stop). A custom transport must
+  not follow redirects either; see the README.
 
 ## [0.6.1] - 2026-11-28
 

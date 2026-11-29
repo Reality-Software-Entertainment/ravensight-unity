@@ -101,7 +101,7 @@ namespace RealitySE.Tests
             var h = setup.Item1;
             int before = h.Transport.Requests.Count;
             var error = await Assert.ThrowsAsync<RavensightException>(() => setup.Item2.SubmitReportAsync(new RavensightReport("x", Png(), capturedAt: h.Clock.NowMs / 1000)));
-            Assert.Equal("upload_failed", error.Code);
+            Assert.Equal("invalid_upload", error.Code);
             List<string> sent = h.Transport.Requests.Skip(before).Select(FakeTransport.PathOf).ToList();
             Assert.Equal(new List<string> { "/reports", "/reports/r/upload" }, sent);
             Assert.Empty(h.Transport.To("/reports/r/finalize"));
