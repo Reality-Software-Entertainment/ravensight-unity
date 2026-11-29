@@ -82,7 +82,7 @@ namespace RealitySE.Tests
             List<object> cases = RavensightJson.GetArray(RavensightJson.Parse(System.IO.File.ReadAllText(path)), "cases");
             Assert.NotNull(cases);
             Assert.Equal(8L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
-            Assert.True(cases.Count >= 110, "the shared fixture has " + cases.Count + " cases, expected at least 110");
+            Assert.True(cases.Count == 128, "the shared fixture has " + cases.Count + " cases, expected 128");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {
@@ -91,6 +91,8 @@ namespace RealitySE.Tests
                 string expected = RavensightJson.GetString(item, "out", null);
                 string actual = RavensightErrorRules.Scrub(input);
                 if (expected != actual) failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
+                string again = RavensightErrorRules.Scrub(expected);
+                if (again != expected) failures.Add(name + ": the expected output is not stable, a scrub of it gave \"" + again + "\"");
                 string twice = RavensightErrorRules.Scrub(actual);
                 if (twice != actual) failures.Add(name + ": not idempotent, a second scrub gave \"" + twice + "\"");
             }
@@ -111,7 +113,7 @@ namespace RealitySE.Tests
             long length = System.Convert.ToInt64(((Dictionary<string, object>)timing)["length"]);
             long maxMs = System.Convert.ToInt64(((Dictionary<string, object>)timing)["max_ms"]);
             List<object> cases = RavensightJson.GetArray(timing, "cases");
-            Assert.True(cases.Count >= 45, "the shared fixture has " + cases.Count + " timing cases, expected at least 45");
+            Assert.True(cases.Count == 50, "the shared fixture has " + cases.Count + " timing cases, expected 50");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {

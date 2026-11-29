@@ -13,12 +13,15 @@ Error capture contract version 8.
 * A web address inside another address's path loses its own user name and
   password too, and spaces outside ASCII (a no-break space, an ideographic
   space) end a query, a token or a scheme the way the server reads them.
+* An email address glued to the end of another (`a@b.com_c@d.com`) is now
+  scrubbed too, and a Bearer token stops at its trailing `=` padding, as on
+  the server. Upper and lower case are matched for plain ASCII letters only.
 * IPv6 short forms are scrubbed whole: `::1`, `fe80::1` and an address that
   ends in an IPv4 address (`::ffff:1.2.3.4` and `::1.2.3.4` become one
   `[ip]`).
 * Every scrub rule now runs in time linear in its input. A long hostile log
   line can no longer stall the thread that logged it. The shared scrub
-  vectors are version 8 (110 cases and 45 timing cases).
+  vectors are version 8 (128 cases and 50 timing cases).
 
 ## [0.6.1] - 2026-11-28
 

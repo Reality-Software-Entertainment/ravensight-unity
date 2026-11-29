@@ -214,13 +214,38 @@ namespace RealitySE
         // 1. Version 7's URL rule, unchanged: a URL loses its query, its
         // fragment and any user:password@ (up to the last '@' before the path).
         private static readonly Regex UrlPattern = new Regex(@"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^" + Ws + @"/?#'""<>]*@)?([^" + Ws + @"?#'""<>]*)(?:[?#][^" + Ws + @"'""<>]*)?", Opts);
-        private static readonly Regex BearerPattern = new Regex(AsciiBefore + @"[Bb][Ee][Aa][Rr][Ee][Rr][" + Ws + @"]+[A-Za-z0-9._~+/=-]+", Opts);
+        private static readonly Regex BearerPattern = new Regex(AsciiBefore + @"[Bb][Ee][Aa][Rr][Ee][Rr][" + Ws + @"]+[A-Za-z0-9._~+/-]+=*", Opts);
         private static readonly Regex GtKeyPattern = new Regex(AsciiBefore + @"gt_[A-Za-z0-9_]+", Opts);
         private static readonly Regex EmailPattern = new Regex(@"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
+        // An address glued to the end of the one before it (a@b.com_c@d.com)
+        // starts inside a run, where the lookbehind hides it: after each
+        // match another address may start right where it ended (version 8).
+        private static readonly Regex EmailAtPattern = new Regex(@"\G[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
+
+        private static string ReplaceEmails(string text)
+        {
+            Match found = EmailPattern.Match(text);
+            if (!found.Success) return text;
+            StringBuilder output = new StringBuilder(text.Length);
+            int copied = 0;
+            while (found.Success)
+            {
+                output.Append(text, copied, found.Index - copied).Append("[email]");
+                int end = found.Index + found.Length;
+                for (Match glued = EmailAtPattern.Match(text, end); glued.Success; glued = EmailAtPattern.Match(text, end))
+                {
+                    output.Append("[email]");
+                    end = glued.Index + glued.Length;
+                }
+                copied = end;
+                found = EmailPattern.Match(text, end);
+            }
+            return output.Append(text, copied, text.Length - copied).ToString();
+        }
         // A home folder is the whole segment up to the next slash, quote, <, >,
         // ':' or end of line, spaces included (contract 5). The name may be
         // empty (C:\Users\/...), as on the server.
-        private static readonly Regex WindowsHomePattern = new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]*", Opts | RegexOptions.IgnoreCase);
+        private static readonly Regex WindowsHomePattern = new Regex(@"[A-Za-z]:[\\/](?:[Uu][Ss][Ee][Rr][Ss]|[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss])[\\/][^/\\'""<>:\r\n]*", Opts);
         private static readonly Regex UnixHomePattern = new Regex(@"/(?:Users|home)/[^/\\'""<>:\r\n]*", Opts);
         private static readonly Regex Ipv4Pattern = new Regex(AsciiBefore + @"(?:[0-9]{1,3}\.){3}[0-9]{1,3}" + AsciiAfter, Opts);
         private static readonly Regex Ipv6FullPattern = new Regex(AsciiBefore + @"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}" + AsciiAfter, Opts);
@@ -334,7 +359,7 @@ namespace RealitySE
             output = BearerPattern.Replace(output, "[token]");
             output = ReplaceJwts(output);
             output = GtKeyPattern.Replace(output, "[token]");
-            output = EmailPattern.Replace(output, "[email]");
+            output = ReplaceEmails(output);
             output = WindowsHomePattern.Replace(output, "~");
             output = UnixHomePattern.Replace(output, "~");
             output = Ipv4Pattern.Replace(output, "[ip]");
