@@ -595,7 +595,7 @@ What is captured, through `Application.logMessageReceivedThreaded`:
 | Unity log type | Becomes |
 | --- | --- |
 | `Exception` (an unhandled exception Unity logged, or `Debug.LogException`) | an event with `rs_source` `uncaught`, `rs_severity` `error`, `rs_error_type` from the exception line (`NullReferenceException`) and the stack Unity gives |
-| `Error` and `Assert` (`Debug.LogError`, failed asserts) | an event with `rs_source` `log`, `rs_severity` `warning`, `rs_error_type` `Error` or `Assert` |
+| `Error` and `Assert` (`Debug.LogError`, failed asserts) | an event with `rs_source` `log`, `rs_severity` `error` (`warning` before 0.6.1), `rs_error_type` `Error` or `Assert` |
 | `Warning` and `Log` | never an event; a trail line only, when the trail is on |
 
 It also observes `AppDomain.CurrentDomain.UnhandledException` (`uncaught`)
@@ -622,8 +622,12 @@ full a captured error is dropped first. A `413` answer is handled like a
 
 What is never sent: before queueing, the message and stack are scrubbed on
 the device. Emails become `[email]`; bearer tokens, JWTs, `gt_` keys and runs
-of 32 or more base64 or hex characters with a digit (other than a file path
-made of ordinary words) become `[token]`; IPv4
+of 32 or more base64 or hex characters become `[token]`, with or without a
+digit, unless the run is a code name made of ordinary words with no digit
+(followed by `(` or right after `.` or `::`), or a file path made of
+ordinary words that starts with `/` or ends in a real file extension (a dot
+and 1 to 6 letters or digits). Every word is under 32 characters and holds
+at most one number of up to 4 digits, at its end; IPv4
 and IPv6 addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the whole
 name, spaces included; URLs lose any `user:password@`, their query and fragment. An IPv6 match

@@ -42,51 +42,158 @@ namespace RealitySE
 
         private const RegexOptions Opts = RegexOptions.CultureInvariant;
 
-        // Order matters: a URL loses its query first, home paths go before the
-        // long run rule so the rest of the path survives.
+        // Order matters and is the server's: URL, Bearer, JWT, gt_, email,
+        // Windows home, Unix home, IPv4, IPv6, then long runs last.
         private static readonly Regex LongRunPattern = new Regex(@"[A-Za-z0-9+/=_-]{32,}", Opts);
-        private static readonly char[] PathPartSeparators = { '_', '-' };
-        private static readonly Regex[] PathParts =
-        {
-            new Regex(@"^[a-z0-9]+$", Opts),
-            new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts),
-            new Regex(@"^[A-Z0-9]{1,6}$", Opts),
-        };
-        private static readonly MatchEvaluator LongRunEvaluator = LongRun;
+        private static readonly char[] WordSeparators = { '_', '-' };
+        private static readonly Regex Lower = new Regex(@"^[a-z0-9]+$", Opts);
+        private static readonly Regex Camel = new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts);
+        private static readonly Regex Acronym = new Regex(@"^[A-Z0-9]{1,6}$", Opts);
+        private const int MaxWord = 32;
 
         /// <summary>
-        /// A run of 32 or more of [A-Za-z0-9+/=_-] becomes [token] when it holds
-        /// a digit, unless it is a path: it has a "/" and every piece between
-        /// slashes is empty or a path word under 32 characters: one or more parts
-        /// joined by "_" or "-", each lowercase, CamelCase, or an acronym of 1 to
-        /// 6 capitals or digits.
+        /// Contract version 7, ported from the server's errorScrub.js rule 6.
+        /// A run of 32 or more of [A-Za-z0-9+/=_-] becomes [token] unless it is
+        /// a name or a path; scrubbing wins on doubt. A word part is lowercase,
+        /// CamelCase or an acronym (1 to 6 capitals or digits), always under 32
+        /// characters; its digits are one run of at most 4 at its end, and an
+        /// acronym with both a capital and a digit is at most 3 characters
+        /// (slot2, 2026, UE5; not abc123def456 or AB12). Text is made of words
+        /// when every "_" or "-" part is empty or a word part. A name has no
+        /// digit and no "/", is made of words, and reads as code: followed by
+        /// "(" or " (", or right after "." or "::". A path has a "/", every "/"
+        /// piece is empty or under 32 characters and made of words, and either
+        /// starts with "/" or is followed by an extension: "." and 1 to 6
+        /// letters or digits, then the end or a character outside the run
+        /// alphabet.
         /// </summary>
-        private static string LongRun(Match match)
+        private static string ScrubLongRuns(string text)
         {
-            string run = match.Value;
-            bool digit = false;
-            for (int i = 0; i < run.Length && !digit; i++) digit = run[i] >= '0' && run[i] <= '9';
-            if (!digit || IsPathRun(run)) return run;
-            return "[token]";
+            MatchCollection matches = LongRunPattern.Matches(text);
+            if (matches.Count == 0) return text;
+            System.Text.StringBuilder output = new System.Text.StringBuilder(text.Length);
+            int at = 0;
+            foreach (Match match in matches)
+            {
+                int start = match.Index;
+                int end = start + match.Length;
+                output.Append(text, at, start - at);
+                string run = match.Value;
+                bool keep = IsName(run, text, start, end) || IsPath(run, text, end);
+                output.Append(keep ? run : "[token]");
+                at = end;
+            }
+            output.Append(text, at, text.Length - at);
+            return output.ToString();
         }
 
-        private static bool IsPathRun(string run)
+        private static bool IsRunChar(char c)
+        {
+            return IsAsciiLetterOrDigit(c) || c == '+' || c == '/' || c == '=' || c == '_' || c == '-';
+        }
+
+        private static bool IsAsciiLetterOrDigit(char c)
+        {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        }
+
+        private static bool IsWordPart(string part)
+        {
+            if (part.Length >= MaxWord) return false;
+            bool acronym = Acronym.IsMatch(part);
+            if (!acronym && !Lower.IsMatch(part) && !Camel.IsMatch(part)) return false;
+            // ^[^0-9]*[0-9]{0,4}$
+            int first = 0;
+            while (first < part.Length && (part[first] < '0' || part[first] > '9')) first++;
+            if (part.Length - first > 4) return false;
+            for (int i = first; i < part.Length; i++)
+            {
+                if (part[i] < '0' || part[i] > '9') return false;
+            }
+            if (acronym && part.Length > 3)
+            {
+                bool capital = false;
+                bool digit = false;
+                for (int i = 0; i < part.Length; i++)
+                {
+                    capital |= part[i] >= 'A' && part[i] <= 'Z';
+                    digit |= part[i] >= '0' && part[i] <= '9';
+                }
+                if (capital && digit) return false;
+            }
+            return true;
+        }
+
+        private static bool IsWords(string text)
+        {
+            string[] parts = text.Split(WordSeparators);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i].Length > 0 && !IsWordPart(parts[i])) return false;
+            }
+            return true;
+        }
+
+        /// <summary>A path piece's words: as IsWords, but no part may be empty (no doubled, leading or trailing "_" or "-").</summary>
+        private static bool IsPathWords(string text)
+        {
+            string[] parts = text.Split(WordSeparators);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!IsWordPart(parts[i])) return false;
+            }
+            return true;
+        }
+
+        /// <summary>U+0300-036F, U+1AB0-1AFF, U+1DC0-1DFF, U+20D0-20FF, U+FE20-FE2F; each is one UTF-16 unit.</summary>
+        private static bool IsCombiningMark(char c)
+        {
+            return (c >= '\u0300' && c <= '\u036F') || (c >= '\u1AB0' && c <= '\u1AFF') || (c >= '\u1DC0' && c <= '\u1DFF')
+                || (c >= '\u20D0' && c <= '\u20FF') || (c >= '\uFE20' && c <= '\uFE2F');
+        }
+
+        /// <summary>"(" at <paramref name="at"/>, not followed by a combining mark (which fails closed).</summary>
+        private static bool IsCallAt(string text, int at)
+        {
+            return at < text.Length && text[at] == '(' && !(at + 1 < text.Length && IsCombiningMark(text[at + 1]));
+        }
+
+        private static bool IsName(string run, string text, int start, int end)
+        {
+            for (int i = 0; i < run.Length; i++)
+            {
+                if ((run[i] >= '0' && run[i] <= '9') || run[i] == '/') return false;
+            }
+            if (!IsWords(run)) return false;
+            bool call = IsCallAt(text, end) || (end < text.Length && text[end] == ' ' && IsCallAt(text, end + 1));
+            bool member = (start >= 1 && text[start - 1] == '.')
+                || (start >= 2 && text[start - 2] == ':' && text[start - 1] == ':');
+            return call || member;
+        }
+
+        /// <summary>^\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9+/=_-]) at <paramref name="at"/>; reads at most 8 characters.</summary>
+        private static bool IsExtensionAt(string text, int at)
+        {
+            if (at >= text.Length || text[at] != '.') return false;
+            int n = 0;
+            while (at + 1 + n < text.Length && IsAsciiLetterOrDigit(text[at + 1 + n]))
+            {
+                if (++n > 6) return false;
+            }
+            if (n == 0) return false;
+            int next = at + 1 + n;
+            return next >= text.Length || !IsRunChar(text[next]);
+        }
+
+        private static bool IsPath(string run, string text, int end)
         {
             if (run.IndexOf('/') < 0) return false;
+            if (run[0] != '/' && !IsExtensionAt(text, end)) return false;
             string[] pieces = run.Split('/');
             for (int i = 0; i < pieces.Length; i++)
             {
-                string piece = pieces[i];
-                if (piece.Length == 0) continue;
-                if (piece.Length >= 32) return false;
-                string[] parts = piece.Split(PathPartSeparators);
-                for (int p = 0; p < parts.Length; p++)
-                {
-                    if (parts[p].Length == 0) return false;
-                    bool word = false;
-                    for (int w = 0; w < PathParts.Length && !word; w++) word = PathParts[w].IsMatch(parts[p]);
-                    if (!word) return false;
-                }
+                if (pieces[i].Length == 0) continue;
+                if (pieces[i].Length >= MaxWord || !IsPathWords(pieces[i])) return false;
             }
             return true;
         }
@@ -107,27 +214,29 @@ namespace RealitySE
 
         private static readonly Regex[] ScrubPatterns =
         {
-            // A URL loses any user:password@ first.
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/@]+@", Opts),
+            // A URL loses any user:password@ first, up to the last '@' before
+            // the path, as the server's (?:[^\s/?#'"<>]*@)? does.
+            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#'""<>]*@", Opts),
             new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]*)[?#]\S*", Opts),
-            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             new Regex(@"\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
             new Regex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
             new Regex(@"\bgt_[A-Za-z0-9_]+", Opts),
+            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             // A home folder is the whole segment up to the next slash, quote,
-            // <, >, ':' or end of line, spaces included (contract 5).
-            new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]+", Opts | RegexOptions.IgnoreCase),
-            new Regex(@"/Users/[^/\\'""<>:\r\n]+", Opts),
-            new Regex(@"/home/[^/\\'""<>:\r\n]+", Opts),
-            // Runs of 32 or more: see LongRun, which keeps paths and names.
-            LongRunPattern,
+            // <, >, ':' or end of line, spaces included (contract 5). The name
+            // may be empty (C:\Users\/...), as on the server.
+            new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]*", Opts | RegexOptions.IgnoreCase),
+            new Regex(@"/Users/[^/\\'""<>:\r\n]*", Opts),
+            new Regex(@"/home/[^/\\'""<>:\r\n]*", Opts),
             new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", Opts),
             Ipv6Pattern,
+            // Runs of 32 or more, last as on the server: see ScrubLongRuns.
+            LongRunPattern,
         };
 
         private static readonly string[] ScrubReplacements =
         {
-            "$1", "$1", "[email]", "[token]", "[token]", "[token]", "~", "~", "~", "[token]", "[ip]", "[ip]",
+            "$1", "$1", "[token]", "[token]", "[token]", "[email]", "~", "~", "~", "[ip]", "[ip]", "[token]",
         };
 
         private static readonly Regex[] TemplatePatterns =
@@ -155,7 +264,7 @@ namespace RealitySE
             string output = text;
             for (int i = 0; i < ScrubPatterns.Length; i++)
             {
-                if (ScrubPatterns[i] == LongRunPattern) output = LongRunPattern.Replace(output, LongRunEvaluator);
+                if (ScrubPatterns[i] == LongRunPattern) output = ScrubLongRuns(output);
                 else if (ScrubPatterns[i] == Ipv6Pattern) output = Ipv6Pattern.Replace(output, Ipv6Evaluator);
                 else output = ScrubPatterns[i].Replace(output, ScrubReplacements[i]);
             }
@@ -653,8 +762,8 @@ namespace RealitySE
         /// Main thread: one entry from the engine's log or exception hooks.
         /// Info and warning lines feed the trail only. Exceptions are
         /// <c>uncaught</c> at <c>error</c>; error and assert lines are
-        /// <c>log</c> at <c>warning</c>, as the contract sets for a console
-        /// error. The SDK's own lines and stacks are dropped. Returns true
+        /// <c>log</c> at <c>error</c>, as the contract sets for a log line at
+        /// error level (contract version 7, Godot's mapping). The SDK's own lines and stacks are dropped. Returns true
         /// when an event was queued.
         /// </summary>
         public bool ProcessLog(RavensightLogEntry entry)
@@ -695,7 +804,7 @@ namespace RealitySE
                 type = entry.Level == RavensightLogLevel.Assert ? "Assert" : "Error";
                 message = (entry.Text ?? "").Trim();
                 source = RavensightErrorRules.SourceLog;
-                severity = RavensightTyped.Warning;
+                severity = RavensightTyped.Error;
                 origin = "log";
             }
             return CaptureError(source, severity, type, message, entry.Stack, origin);
