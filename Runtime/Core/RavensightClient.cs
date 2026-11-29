@@ -230,7 +230,7 @@ namespace RealitySE
     /// </summary>
     public sealed partial class RavensightClient
     {
-        public const string SdkVersion = "0.6.2";
+        public const string SdkVersion = "0.7.0";
         /// <summary>The bare host. "/api/v1" is appended by <see cref="NormalizeApiUrl"/>.</summary>
         public const string DefaultApiUrl = "https://api.ravensight.io";
         /// <summary>Server hard limit on POST /track/batch.</summary>
@@ -931,6 +931,7 @@ namespace RealitySE
             // What is still queued stays in the persisted queue for the next launch.
             PersistNow();
             _disposed = true;
+            StopSamplingPositions();
             ClearConfig(false);
             lock (_gate)
             {
@@ -1531,7 +1532,12 @@ namespace RealitySE
             if (response.Status == 200 && RavensightJson.TryGetBool(response.Json(), "trackingEnabled", out enabled))
             {
                 if (!enabled) DisableTracking();
-                else ApplyErrorCaptureSettings(response.Json());
+                else
+                {
+                    object answer = response.Json();
+                    ApplyErrorCaptureSettings(answer);
+                    ApplyPositionSampling(answer);
+                }
                 return;
             }
             if (response.Status == 401)
@@ -1633,6 +1639,7 @@ namespace RealitySE
                     ResetBackoff();
                     SetStatus(null);
                     ApplyErrorCaptureSettings(parsed);
+                    ApplyPositionSampling(parsed);
                     if (AdoptIdentifyAnswer(parsed))
                     {
                         // Another account signed in before the salt was known: the
