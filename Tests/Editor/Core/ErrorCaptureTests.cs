@@ -82,7 +82,7 @@ namespace RealitySE.Tests
             List<object> cases = RavensightJson.GetArray(RavensightJson.Parse(System.IO.File.ReadAllText(path)), "cases");
             Assert.NotNull(cases);
             Assert.Equal(8L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
-            Assert.True(cases.Count == 128, "the shared fixture has " + cases.Count + " cases, expected 128");
+            Assert.True(cases.Count == 132, "the shared fixture has " + cases.Count + " cases, expected 132");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {
@@ -113,7 +113,7 @@ namespace RealitySE.Tests
             long length = System.Convert.ToInt64(((Dictionary<string, object>)timing)["length"]);
             long maxMs = System.Convert.ToInt64(((Dictionary<string, object>)timing)["max_ms"]);
             List<object> cases = RavensightJson.GetArray(timing, "cases");
-            Assert.True(cases.Count == 50, "the shared fixture has " + cases.Count + " timing cases, expected 50");
+            Assert.True(cases.Count == 51, "the shared fixture has " + cases.Count + " timing cases, expected 51");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {

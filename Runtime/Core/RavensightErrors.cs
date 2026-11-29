@@ -217,29 +217,39 @@ namespace RealitySE
         private static readonly Regex BearerPattern = new Regex(AsciiBefore + @"[Bb][Ee][Aa][Rr][Ee][Rr][" + Ws + @"]+[A-Za-z0-9._~+/-]+=*", Opts);
         private static readonly Regex GtKeyPattern = new Regex(AsciiBefore + @"gt_[A-Za-z0-9_]+", Opts);
         private static readonly Regex EmailPattern = new Regex(@"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
-        // An address glued to the end of the one before it (a@b.com_c@d.com)
-        // starts inside a run, where the lookbehind hides it: after each
-        // match another address may start right where it ended (version 8).
+        // Contract version 8: an address glued to the end of the one before it
+        // (a@b.com_c@d.com) starts inside a run, where the lookbehind hides it.
+        // The email rule is version 7's; a pass after the long runs turns every
+        // address that starts right after an "[email]" into "[email]" too, as
+        // many times in a row as it finds one. It starts only at an "[email]",
+        // so it is linear.
         private static readonly Regex EmailAtPattern = new Regex(@"\G[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
+        private const string EmailPlaceholder = "[email]";
 
-        private static string ReplaceEmails(string text)
+        private static string ReplaceGluedEmails(string text)
         {
-            Match found = EmailPattern.Match(text);
-            if (!found.Success) return text;
-            StringBuilder output = new StringBuilder(text.Length);
+            StringBuilder output = null;
             int copied = 0;
-            while (found.Success)
+            int at = text.IndexOf(EmailPlaceholder, StringComparison.Ordinal);
+            while (at >= 0)
             {
-                output.Append(text, copied, found.Index - copied).Append("[email]");
-                int end = found.Index + found.Length;
-                for (Match glued = EmailAtPattern.Match(text, end); glued.Success; glued = EmailAtPattern.Match(text, end))
+                int end = at + EmailPlaceholder.Length;
+                int glued = 0;
+                for (Match next = EmailAtPattern.Match(text, end); next.Success; next = EmailAtPattern.Match(text, end))
                 {
-                    output.Append("[email]");
-                    end = glued.Index + glued.Length;
+                    glued++;
+                    end = next.Index + next.Length;
                 }
-                copied = end;
-                found = EmailPattern.Match(text, end);
+                if (glued > 0)
+                {
+                    if (output == null) output = new StringBuilder(text.Length);
+                    output.Append(text, copied, at - copied).Append(EmailPlaceholder);
+                    for (int i = 0; i < glued; i++) output.Append(EmailPlaceholder);
+                    copied = end;
+                }
+                at = end >= text.Length ? -1 : text.IndexOf(EmailPlaceholder, end, StringComparison.Ordinal);
             }
+            if (output == null) return text;
             return output.Append(text, copied, text.Length - copied).ToString();
         }
         // A home folder is the whole segment up to the next slash, quote, <, >,
@@ -349,7 +359,7 @@ namespace RealitySE
         /// <summary>
         /// The contract's device scrub, in the server's order: URL, Bearer, JWT,
         /// gt_, email, Windows home, Unix home, IPv4, IPv6 full, IPv6 short, long
-        /// runs, IPv4-mapped IPv6, then the last URL passes (userinfo, query).
+        /// runs, glued emails, IPv4-mapped IPv6, then the last URL passes (userinfo, query).
         /// </summary>
         public static string Scrub(string text)
         {
@@ -359,13 +369,14 @@ namespace RealitySE
             output = BearerPattern.Replace(output, "[token]");
             output = ReplaceJwts(output);
             output = GtKeyPattern.Replace(output, "[token]");
-            output = ReplaceEmails(output);
+            output = EmailPattern.Replace(output, "[email]");
             output = WindowsHomePattern.Replace(output, "~");
             output = UnixHomePattern.Replace(output, "~");
             output = Ipv4Pattern.Replace(output, "[ip]");
             output = Ipv6FullPattern.Replace(output, "[ip]");
             output = Ipv6Pattern.Replace(output, Ipv6Evaluator);
             output = ScrubLongRuns(output);
+            output = ReplaceGluedEmails(output);
             output = Ipv6MappedPattern.Replace(output, Ipv6MappedEvaluator);
             output = UrlUserinfoLastPattern.Replace(output, "$1");
             return UrlQueryLastPattern.Replace(output, "$1$2");
