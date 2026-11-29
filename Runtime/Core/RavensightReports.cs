@@ -24,6 +24,54 @@ namespace RealitySE {
             }
         }
     }
+    /// <summary>
+    /// Upload host check, version 1. A screenshot form is posted only to an
+    /// address this allows, checked before any connection is opened; a refused
+    /// address sends nothing. The upload never follows a redirect.
+    /// </summary>
+    public static class RavensightUploadHost {
+        public const int MaxLength = 8192;
+        public static readonly System.Collections.ObjectModel.ReadOnlyCollection<string> AllowedHosts =
+            Array.AsReadOnly(new[] { "files.ravensight.io" });
+        /// <summary>
+        /// The storage hosts the API signs for today, kept until our own files host is
+        /// switched on; see the platform's files domain plan. Each is the lower-case hex
+        /// SHA-256 of the host name in lower case.
+        /// </summary>
+        public static readonly System.Collections.ObjectModel.ReadOnlyCollection<string> LegacyHostSha256 =
+            Array.AsReadOnly(new[] {
+                "122a74a5f5c4b2117d5164b9ee95b65acdcf84a07cd7f61f9c7866e77dce5d3b",
+                "06c38eaa529f42579c9f1c736ab9dedcb576ed537a927fc107ba49db7ba6e5b6",
+                "d6659f726f4a58691c4004f477056bc8ea49bbc3a2e5215b7fea69cb0224a649",
+            });
+
+        /// <summary>
+        /// True when <paramref name="url"/> may receive a screenshot upload: 1 to 8192
+        /// printable ASCII characters with no "@", backslash or "#", starting with exactly
+        /// "https://", and a host (up to the first "/" or the end) of only letters, digits,
+        /// "." and "-" that, in lower case, is one of the allowed hosts or whose SHA-256 is
+        /// one of the legacy digests. Null lists mean the built-in ones.
+        /// </summary>
+        public static bool IsAllowed(string url, IList<string> allowedHosts = null, IList<string> legacyHostSha256 = null) {
+            if (url == null || url.Length < 1 || url.Length > MaxLength) return false;
+            foreach (char c in url) {
+                if (c < 0x21 || c > 0x7E || c == '@' || c == '\\' || c == '#') return false;
+            }
+            if (!url.StartsWith("https://", StringComparison.Ordinal)) return false;
+            int slash = url.IndexOf('/', 8);
+            string host = slash < 0 ? url.Substring(8) : url.Substring(8, slash - 8);
+            if (host.Length == 0) return false;
+            foreach (char c in host) {
+                bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+                if (!ok) return false;
+            }
+            string lower = host.ToLowerInvariant();
+            if ((allowedHosts ?? AllowedHosts).Contains(lower)) return true;
+            string digest;
+            using (var hash = SHA256.Create()) digest = BitConverter.ToString(hash.ComputeHash(Encoding.ASCII.GetBytes(lower))).Replace("-", "").ToLowerInvariant();
+            return (legacyHostSha256 ?? LegacyHostSha256).Contains(digest);
+        }
+    }
     public sealed class RavensightReportReceipt {
         public string Id, Status, ClientId;
         public bool Complete { get { return Status == "complete"; } }
@@ -47,7 +95,9 @@ namespace RealitySE {
                 string status = RavensightJson.GetString(state,"status","");
                 if (status == "pending" && report.Image != null) {
                     var form = await ReportCall(report,"POST","/"+Uri.EscapeDataString(id)+"/upload",new Dictionary<string,object>());
-                    Uri url; if (!Uri.TryCreate(RavensightJson.GetString(form,"url",""),UriKind.Absolute,out url) || url.Scheme != "https" || !string.IsNullOrEmpty(url.UserInfo)) throw new RavensightException("Invalid upload URL","upload_failed",0);
+                    // Checked before any connection; the exact checked text is what is sent.
+                    string url = RavensightJson.GetString(form,"url",null);
+                    if (!RavensightUploadHost.IsAllowed(url)) throw new RavensightException("Invalid upload URL","invalid_upload",0);
                     var fields = form.ContainsKey("fields") ? form["fields"] as Dictionary<string,object> : null;
                     if (fields == null) throw new RavensightException("Missing upload fields","upload_failed",0);
                     string boundary = "rs"+Guid.NewGuid().ToString("N");
@@ -61,7 +111,7 @@ namespace RealitySE {
                         append("--"+boundary+"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"screenshot.png\"\r\nContent-Type: image/png\r\n\r\n"); stream.Write(report.Image,0,report.Image.Length); append("\r\n--"+boundary+"--\r\n"); upload=stream.ToArray();
                     }
                     CheckReportScope(report);
-                    var request=new RavensightRequest("POST",url.AbsoluteUri,null).WithHeader("Content-Type","multipart/form-data; boundary="+boundary); request.RawBody=upload; request.NoRedirect=true;
+                    var request=new RavensightRequest("POST",url,null).WithHeader("Content-Type","multipart/form-data; boundary="+boundary); request.RawBody=upload; request.NoRedirect=true;
                     var response=await Send(request); CheckReportScope(report);
                     if(response.Status<200 || response.Status>=300) throw new RavensightException("Screenshot upload failed","upload_failed",response.Status);
                     state=await ReportCall(report,"POST","/"+Uri.EscapeDataString(id)+"/finalize",new Dictionary<string,object>());

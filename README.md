@@ -987,7 +987,11 @@ if (!receipt.Complete) {
 The helper accepts PNG only, at most 1,000,000 bytes and 4 million pixels. It
 copies bytes, generates the client ID and capture time once, and uses the active
 SDK session. Presigned HTTPS multipart uploads carry no SDK key or session token
-and do not follow redirects. The server validates/sanitizes the image. A returned
+and do not follow redirects. The form is sent only to Ravensight's own file host
+(or today's storage host until the switch); any other address is refused before
+anything is sent, with the error code `invalid_upload`. Any answer to the upload
+other than a 2xx, a redirect included, fails with `upload_failed`. The server
+validates/sanitizes the image. A returned
 `pending` or `processing` receipt needs another explicit attempt with the same
 report object; exceptions are surfaced with no automatic text fallback. Do not
 construct a replacement object to retry an uncertain request. Session/device or
@@ -995,6 +999,11 @@ endpoint changes and consent revocation stop retries instead of rebinding them.
 Retry state is memory-only. Screenshot reports reserve 20,001 weighted events;
 text-only reports use 1. Unfinished reservations expire server-side. No screenshot
 is captured automatically and no image-analysis claim is implied.
+
+Custom transports: a transport you supply must not follow redirects. Return a 3xx answer as it is, and the upload fails. Send a screenshot upload only to the address the SDK passes in, which the SDK has already checked against Ravensight's own file host; never rewrite or replace that address.
+
+On WebGL the browser follows redirects by itself, so the SDK cannot stop that
+there. The address is still checked before anything is sent.
 
 ## Contributing
 
