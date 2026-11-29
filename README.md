@@ -985,7 +985,9 @@ if (!receipt.Complete) {
 The helper accepts PNG only, at most 1,000,000 bytes and 4 million pixels. It
 copies bytes, generates the client ID and capture time once, and uses the active
 SDK session. Presigned HTTPS multipart uploads carry no SDK key or session token
-and do not follow redirects. The server validates/sanitizes the image. A returned
+and do not follow redirects. The form is sent only to Ravensight's own file host
+(or today's storage host until the switch); any other address is refused before
+anything is sent, with the usual `upload_failed` error. The server validates/sanitizes the image. A returned
 `pending` or `processing` receipt needs another explicit attempt with the same
 report object; exceptions are surfaced with no automatic text fallback. Do not
 construct a replacement object to retry an uncertain request. Session/device or

@@ -1,3 +1,12 @@
+## Unreleased
+
+### Fixed
+
+* Screenshot uploads only go to Ravensight's own file host (or today's
+  storage host until the switch), and are refused before sending otherwise,
+  with the usual `upload_failed` error. The address that was checked is the
+  address that is sent. Uploads never follow a redirect.
+
 ## [0.6.1] - 2026-11-28
 
 Error capture contract version 7.
