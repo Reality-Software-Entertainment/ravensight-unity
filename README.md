@@ -557,6 +557,34 @@ Ravensight.Track("checkpoint_reached", new Dictionary<string, object>
 
 The full rules are at https://ravensight.io/docs/#detection-rules.
 
+## Sampled positions
+
+For Level heatmaps, the SDK can sample where the player is. It is off by
+default: the studio turns it on in the game's settings and picks how often
+(every 2, 5, 10, 30 or 60 seconds), and the SDK reads that from the server.
+Hand it a getter once; it runs on the main thread, from the component's
+`Update`, at that interval.
+
+```csharp
+Ravensight.SamplePositions(() =>
+{
+    if (player == null) return null; // a menu or a cutscene: no sample
+    Vector3 p = player.transform.position;
+    return new RavensightPosition(p.x, p.z, SceneManager.GetActiveScene().name);
+});
+
+// Later, if the game wants to stop:
+Ravensight.StopSamplingPositions();
+```
+
+Each sample is one `rs_position` event with `rs_kind` `position`, `rs_x`,
+`rs_y` and `level`, and one event on the event meter, like any other event.
+At every 5 seconds an hour of play is 720 events. The SDK sends at most
+3,600 samples a session, and none without consent, without a key, while
+tracking is off, or while the application is paused or in the background.
+A getter that throws or returns a bad position (X or Y not a finite number,
+or no level name) sends nothing and logs one warning.
+
 ## Typed events
 
 Four helpers send the reserved `rs_*` properties the dashboard reads for

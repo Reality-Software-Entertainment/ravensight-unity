@@ -591,6 +591,10 @@ namespace RealitySE
             // queued from background entry or quit, never from this hook.
             if (_client.PerformanceEnabled) _client.SamplePerformance(Time.unscaledDeltaTime);
 
+            // Sampled positions: calls the game's getter here, on the main
+            // thread, once per server interval while sampling is on.
+            _client.TickPositionSampling();
+
             // Writes the persisted queue at most once a second while events arrive.
             _client.PersistIfDirty();
 
@@ -613,6 +617,7 @@ namespace RealitySE
         private void OnApplicationPause(bool paused)
         {
             if (_client == null) return;
+            _client.SetApplicationPaused(paused);
             if (paused)
             {
                 if (trackPauseEvents) _client.Track("game_paused");
@@ -839,6 +844,27 @@ namespace RealitySE
         {
             RavensightClient client = Client;
             return client != null && client.SetAttribution(source, network, campaign, adset, creative, touchTimeMs);
+        }
+
+        /// <summary>
+        /// Samples where the player is for Level heatmaps, at the interval the
+        /// studio sets in the game's settings (off until then, so nothing is
+        /// sent). <paramref name="getPosition"/> runs on the main thread, from
+        /// the component's Update, and returns the position or null when there
+        /// is nothing to sample. Each sample is one event on the event meter.
+        /// Returns false before the component wakes or for a null getter.
+        /// </summary>
+        public static bool SamplePositions(Func<RavensightPosition?> getPosition)
+        {
+            RavensightClient client = Client;
+            return client != null && client.SamplePositions(getPosition);
+        }
+
+        /// <summary>Stops sampling positions. Safe to call at any time.</summary>
+        public static void StopSamplingPositions()
+        {
+            RavensightClient client = Client;
+            if (client != null) client.StopSamplingPositions();
         }
 
         /// <summary>

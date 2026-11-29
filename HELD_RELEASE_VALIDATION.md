@@ -85,3 +85,28 @@ Screenshot Player Reports: 119 .NET core tests passed. All Runtime C# sources, i
   the package uses.
 - Not run in the Unity Editor or its Test Runner, and not on a device. No
   live Ravensight service was used.
+
+## 0.7.0: sampled positions for Level heatmaps (November 29, 2026)
+
+- Branch `feat/r16-heat`, on main at c51a840 (0.6.1), built to the Level
+  heatmaps contract, phase 3 (the JS SDK 0.13.0 is the reference, except
+  that 1 second is off here, as the server never answers it).
+- `Tools/test.sh` (.NET, engine free): **331 passed**, 0 failed (304
+  before), 27 of them position sampling cases
+  (`Tests/Editor/Core/PositionSamplingTests.cs`): off by default, on from the
+  settings and the session answer, a new answer restarts the timer and 0 or
+  absent stops it, 1 and every other value is off, the 3,600 cap and its
+  reset in a new session, no consent, an opt-out, no key, disabled, tracking
+  off on the server, paused and in the background, a null getter, a
+  throwing getter and a bad shape (each warns once), stop and dispose, and
+  the event name and data exactly.
+- `Tools/compile-check.sh`: Runtime/Core compiles as C# 7.3 for
+  netstandard2.0, 0 warnings. All Runtime sources, the MonoBehaviour layer
+  included, compile against the Unity 6000.6.5f1 engine assemblies with no
+  extra define, with `UNITY_EDITOR` and with `UNITY_WEBGL`: 0 errors, 0
+  warnings.
+- The two new `.meta` files were written by hand with fresh GUIDs that no
+  other file in the package uses.
+- Not run in the Unity Editor or its Test Runner, and not on a device. The
+  `Update` and `OnApplicationPause` wiring has only been compiled. No live
+  Ravensight service was used.

@@ -1,3 +1,26 @@
+## [0.7.0] - 2026-11-29
+
+Sampled positions for Level heatmaps.
+
+### Added
+
+* `Ravensight.SamplePositions(getPosition)` and
+  `Ravensight.StopSamplingPositions()`, with the same members on
+  `RavensightClient`. `getPosition` returns a `RavensightPosition?` (x and y
+  in the game's units and the level name) or null when there is nothing to
+  sample. It runs on the main thread, from the component's `Update`.
+* The SDK reads `positionSampling.intervalSeconds` from the settings and
+  session answers. Only 2, 5, 10, 30 and 60 turn sampling on; absent, 0, 1
+  or anything else is off, so nothing is sent until the studio turns it on.
+  A new interval restarts the timer and 0 stops it.
+* Each sample is one `rs_position` event with `rs_kind` `position`, `rs_x`,
+  `rs_y` and `level`, queued through `Track`, so consent, the queue and
+  batching apply. At most 3,600 samples a session, counted again when a new
+  session opens; none without a key, without consent, while tracking is off
+  or while the application is paused or in the background. A getter that
+  throws or returns a bad position sends nothing and warns once.
+* `RavensightTyped.Position(x, y, level)`: `position` is a known `rs_kind`.
+
 ## [0.6.1] - 2026-11-28
 
 Error capture contract version 7.
