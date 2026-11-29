@@ -44,7 +44,13 @@ namespace RealitySE
 
         // Order matters and is the server's: URL, Bearer, JWT, gt_, email,
         // Windows home, Unix home, IPv4, IPv6, then long runs last.
-        private static readonly Regex LongRunPattern = new Regex(@"[A-Za-z0-9+/=_-]{32,}", Opts);
+        // Contract version 8: every pattern that starts with a repeated class has a
+        // lookbehind for that class, so a match is tried only where a run starts
+        // (linear time). .NET's \b and \d are Unicode, the server's are ASCII, so
+        // every boundary is an explicit ASCII lookaround and every digit [0-9].
+        private const string AsciiBefore = @"(?<![A-Za-z0-9_])";
+        private const string AsciiAfter = @"(?![A-Za-z0-9_])";
+        private static readonly Regex LongRunPattern = new Regex(@"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}", Opts);
         private static readonly char[] WordSeparators = { '_', '-' };
         private static readonly Regex Lower = new Regex(@"^[a-z0-9]+$", Opts);
         private static readonly Regex Camel = new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts);
@@ -198,13 +204,18 @@ namespace RealitySE
             return true;
         }
 
-        private static readonly Regex Ipv6Pattern = new Regex(@"\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}\b|(?<![\w:])::1\b", Opts);
+        // The server's two IPv6 rules: written in full, then compressed with
+        // "::". A short form that ends in an IPv4 address, already "[ip]" here
+        // (::ffff:1.2.3.4), is one address (contract version 8).
+        private static readonly Regex Ipv6FullPattern = new Regex(AsciiBefore + @"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}" + AsciiAfter, Opts);
+        private static readonly Regex Ipv6Pattern = new Regex(@"(?:" + AsciiBefore + @"[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}" + AsciiAfter + @")?(?::?\[ip\])?", Opts);
         private static readonly MatchEvaluator Ipv6Evaluator = Ipv6;
 
-        /// <summary>An IPv6 match must hold a digit, so a C++ scope like Face::Add stays.</summary>
+        /// <summary>A compressed IPv6 match must hold a digit or end in [ip], so a C++ scope like Face::Add stays.</summary>
         private static string Ipv6(Match match)
         {
             string value = match.Value;
+            if (value.EndsWith("[ip]", StringComparison.Ordinal)) return "[ip]";
             for (int i = 0; i < value.Length; i++)
             {
                 if (value[i] >= '0' && value[i] <= '9') return "[ip]";
@@ -212,23 +223,29 @@ namespace RealitySE
             return value;
         }
 
+        private static readonly Regex UrlPattern = new Regex(@"(?<![A-Za-z0-9_+.\-\u0080-\uFFFF])([A-Za-z0-9_+.\-\u0080-\uFFFF]+://)(?:[^\s/?#'""<>]*@)?([^\s?#'""<>]*)(?:[?#][^\s'""<>]*)?", Opts);
+
         private static readonly Regex[] ScrubPatterns =
         {
-            // A URL loses any user:password@ first, up to the last '@' before
-            // the path, as the server's (?:[^\s/?#'"<>]*@)? does.
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#'""<>]*@", Opts),
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]*)[?#]\S*", Opts),
-            new Regex(@"\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
-            new Regex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
-            new Regex(@"\bgt_[A-Za-z0-9_]+", Opts),
-            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
+            // A URL loses its query, its fragment and any user:password@ (up
+            // to the last '@' before the path) in one pass, as on the server.
+            // Contract version 8: the scheme is the whole word before "://"
+            // from a word boundary, where ASCII letters and digits, _ + . -
+            // and every character outside ASCII are word characters; the
+            // query and fragment run through ( and ).
+            UrlPattern,
+            new Regex(AsciiBefore + @"[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
+            new Regex(AsciiBefore + @"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
+            new Regex(AsciiBefore + @"gt_[A-Za-z0-9_]+", Opts),
+            new Regex(@"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
             // A home folder is the whole segment up to the next slash, quote,
             // <, >, ':' or end of line, spaces included (contract 5). The name
             // may be empty (C:\Users\/...), as on the server.
             new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]*", Opts | RegexOptions.IgnoreCase),
             new Regex(@"/Users/[^/\\'""<>:\r\n]*", Opts),
             new Regex(@"/home/[^/\\'""<>:\r\n]*", Opts),
-            new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", Opts),
+            new Regex(AsciiBefore + @"(?:[0-9]{1,3}\.){3}[0-9]{1,3}" + AsciiAfter, Opts),
+            Ipv6FullPattern,
             Ipv6Pattern,
             // Runs of 32 or more, last as on the server: see ScrubLongRuns.
             LongRunPattern,
@@ -236,13 +253,13 @@ namespace RealitySE
 
         private static readonly string[] ScrubReplacements =
         {
-            "$1", "$1", "[token]", "[token]", "[token]", "[email]", "~", "~", "~", "[ip]", "[ip]", "[token]",
+            "$1$2", "[token]", "[token]", "[token]", "[email]", "~", "~", "~", "[ip]", "[ip]", "[ip]", "[token]",
         };
 
         private static readonly Regex[] TemplatePatterns =
         {
             new Regex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", Opts),
-            new Regex(@"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+", Opts),
+            new Regex(@"(?<![A-Za-z0-9_+.\-\u0080-\uFFFF])[A-Za-z0-9_+.\-\u0080-\uFFFF]+://\S+", Opts),
             new Regex("\"[^\"]*\"|'[^']*'", Opts),
             new Regex(@"\b[0-9a-fA-F]{8,}\b", Opts),
             new Regex(@"\d+(\.\d+)?", Opts),
@@ -273,8 +290,8 @@ namespace RealitySE
 
         /// <summary>
         /// The scrub for a field with a length limit: the input is cut to 4
-        /// times the limit before scrubbing (some rules are quadratic in the
-        /// input) and to the limit after.
+        /// times the limit before scrubbing and to the limit after, so a huge
+        /// log line never costs more than a bounded scrub.
         /// </summary>
         public static string Scrub(string text, int limit)
         {

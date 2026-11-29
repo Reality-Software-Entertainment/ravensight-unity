@@ -1,3 +1,22 @@
+## [0.6.2] - 2026-11-29
+
+Error capture contract version 8.
+
+### Fixed
+
+* A web address joined to the word before it (`1.https://...`,
+  `-https://...`, `éhttps://...`) now loses its query and fragment, and a
+  query or fragment with `(` or `)` in it is removed whole.
+* Bearer tokens, `gt_` keys, token-shaped strings and IPv4 addresses right
+  after or before a letter outside ASCII (`égt_live_...`) are now scrubbed,
+  as on the server.
+* IPv6 short forms are scrubbed whole: `::1`, `fe80::1` and an address that
+  ends in an IPv4 address (`::ffff:1.2.3.4` and `::1.2.3.4` become one
+  `[ip]`).
+* Every scrub rule now runs in time linear in its input. A long hostile log
+  line can no longer stall the thread that logged it. The shared scrub
+  vectors are version 8 (95 cases and 35 timing cases).
+
 ## [0.6.1] - 2026-11-28
 
 Error capture contract version 7.

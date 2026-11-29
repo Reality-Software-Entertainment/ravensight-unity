@@ -628,9 +628,11 @@ digit, unless the run is a code name made of ordinary words with no digit
 ordinary words that starts with `/` or ends in a real file extension (a dot
 and 1 to 6 letters or digits). Every word is under 32 characters and holds
 at most one number of up to 4 digits, at its end; IPv4
-and IPv6 addresses become `[ip]`; `/Users/<name>`, `/home/<name>`,
+and IPv6 addresses become `[ip]`, short forms included (`::1`, `fe80::1`,
+`::ffff:1.2.3.4`); `/Users/<name>`, `/home/<name>`,
 `C:\Users\<name>` and `C:\Documents and Settings\<name>` become `~`, the whole
-name, spaces included; URLs lose any `user:password@`, their query and fragment. An IPv6 match
+name, spaces included; URLs lose any `user:password@`, their query and fragment, even when the
+address is joined to the word before it (`1.https://...`). An IPv6 match
 needs a digit, so `Face::Add` stays. Each field is cut to 4 times its limit
 before scrubbing, then the message to 200 characters and the stack to 2,000. Lines the SDK itself logs,
 and errors thrown from the SDK's own code, are never captured. Manual
