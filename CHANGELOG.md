@@ -10,12 +10,15 @@ Error capture contract version 8.
 * Bearer tokens, `gt_` keys, token-shaped strings and IPv4 addresses right
   after or before a letter outside ASCII (`égt_live_...`) are now scrubbed,
   as on the server.
+* A web address inside another address's path loses its own user name and
+  password too, and spaces outside ASCII (a no-break space, an ideographic
+  space) end a query, a token or a scheme the way the server reads them.
 * IPv6 short forms are scrubbed whole: `::1`, `fe80::1` and an address that
   ends in an IPv4 address (`::ffff:1.2.3.4` and `::1.2.3.4` become one
   `[ip]`).
 * Every scrub rule now runs in time linear in its input. A long hostile log
   line can no longer stall the thread that logged it. The shared scrub
-  vectors are version 8 (95 cases and 35 timing cases).
+  vectors are version 8 (110 cases and 45 timing cases).
 
 ## [0.6.1] - 2026-11-28
 
