@@ -44,7 +44,13 @@ namespace RealitySE
 
         // Order matters and is the server's: URL, Bearer, JWT, gt_, email,
         // Windows home, Unix home, IPv4, IPv6, then long runs last.
-        private static readonly Regex LongRunPattern = new Regex(@"[A-Za-z0-9+/=_-]{32,}", Opts);
+        // Contract version 8: every pattern that starts with a repeated class has a
+        // lookbehind for that class, so a match is tried only where a run starts
+        // (linear time). .NET's \b and \d are Unicode, the server's are ASCII, so
+        // every boundary is an explicit ASCII lookaround and every digit [0-9].
+        private const string AsciiBefore = @"(?<![A-Za-z0-9_])";
+        private const string AsciiAfter = @"(?![A-Za-z0-9_])";
+        private static readonly Regex LongRunPattern = new Regex(@"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{32,}", Opts);
         private static readonly char[] WordSeparators = { '_', '-' };
         private static readonly Regex Lower = new Regex(@"^[a-z0-9]+$", Opts);
         private static readonly Regex Camel = new Regex(@"^[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]+)*$", Opts);
@@ -198,10 +204,77 @@ namespace RealitySE
             return true;
         }
 
-        private static readonly Regex Ipv6Pattern = new Regex(@"\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}\b|(?<![\w:])::1\b", Opts);
-        private static readonly MatchEvaluator Ipv6Evaluator = Ipv6;
+        // Contract version 8 (revision 3). The JS whitespace set, spelled out:
+        // .NET's \s differs from the server's. Inside a class.
+        private const string Ws = @"\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
+        // A word character of the last URL passes: ASCII letters and digits,
+        // _ + . -, and every UTF-16 unit outside ASCII that is not whitespace.
+        private const string SchemeWord = @"A-Za-z0-9_+.\-\u0080-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\uFFFF";
 
-        /// <summary>An IPv6 match must hold a digit, so a C++ scope like Face::Add stays.</summary>
+        // 1. Version 7's URL rule, unchanged: a URL loses its query, its
+        // fragment and any user:password@ (up to the last '@' before the path).
+        private static readonly Regex UrlPattern = new Regex(@"(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^" + Ws + @"/?#'""<>]*@)?([^" + Ws + @"?#'""<>]*)(?:[?#][^" + Ws + @"'""<>]*)?", Opts);
+        private static readonly Regex BearerPattern = new Regex(AsciiBefore + @"[Bb][Ee][Aa][Rr][Ee][Rr][" + Ws + @"]+[A-Za-z0-9._~+/-]+=*", Opts);
+        private static readonly Regex GtKeyPattern = new Regex(AsciiBefore + @"gt_[A-Za-z0-9_]+", Opts);
+        private static readonly Regex EmailPattern = new Regex(@"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
+        // Contract version 8: an address glued to the end of the one before it
+        // (a@b.com_c@d.com) starts inside a run, where the lookbehind hides it.
+        // The email rule is version 7's; a pass after the long runs turns every
+        // address that starts right after an "[email]" into "[email]" too, as
+        // many times in a row as it finds one. It starts only at an "[email]",
+        // so it is linear.
+        private static readonly Regex EmailAtPattern = new Regex(@"\G[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts);
+        private const string EmailPlaceholder = "[email]";
+
+        private static string ReplaceGluedEmails(string text)
+        {
+            StringBuilder output = null;
+            int copied = 0;
+            int at = text.IndexOf(EmailPlaceholder, StringComparison.Ordinal);
+            while (at >= 0)
+            {
+                int end = at + EmailPlaceholder.Length;
+                int glued = 0;
+                for (Match next = EmailAtPattern.Match(text, end); next.Success; next = EmailAtPattern.Match(text, end))
+                {
+                    glued++;
+                    end = next.Index + next.Length;
+                }
+                if (glued > 0)
+                {
+                    if (output == null) output = new StringBuilder(text.Length);
+                    output.Append(text, copied, at - copied).Append(EmailPlaceholder);
+                    for (int i = 0; i < glued; i++) output.Append(EmailPlaceholder);
+                    copied = end;
+                }
+                at = end >= text.Length ? -1 : text.IndexOf(EmailPlaceholder, end, StringComparison.Ordinal);
+            }
+            if (output == null) return text;
+            return output.Append(text, copied, text.Length - copied).ToString();
+        }
+        // A home folder is the whole segment up to the next slash, quote, <, >,
+        // ':' or end of line, spaces included (contract 5). The name may be
+        // empty (C:\Users\/...), as on the server.
+        private static readonly Regex WindowsHomePattern = new Regex(@"[A-Za-z]:[\\/](?:[Uu][Ss][Ee][Rr][Ss]|[Dd][Oo][Cc][Uu][Mm][Ee][Nn][Tt][Ss] [Aa][Nn][Dd] [Ss][Ee][Tt][Tt][Ii][Nn][Gg][Ss])[\\/][^/\\'""<>:\r\n]*", Opts);
+        private static readonly Regex UnixHomePattern = new Regex(@"/(?:Users|home)/[^/\\'""<>:\r\n]*", Opts);
+        private static readonly Regex Ipv4Pattern = new Regex(AsciiBefore + @"(?:[0-9]{1,3}\.){3}[0-9]{1,3}" + AsciiAfter, Opts);
+        private static readonly Regex Ipv6FullPattern = new Regex(AsciiBefore + @"(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}" + AsciiAfter, Opts);
+        private static readonly Regex Ipv6Pattern = new Regex(@"(?:" + AsciiBefore + @"[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}" + AsciiAfter + @")?", Opts);
+        // A short form that ends in an IPv4 address (::ffff:1.2.3.4, already
+        // ::ffff:[ip] here) is one address: hex digits and colons holding "::"
+        // right before ":[ip]". After the long runs, so it never starts inside one.
+        private static readonly Regex Ipv6MappedPattern = new Regex(@"(?<![0-9A-Fa-f:])[0-9A-Fa-f:]*:\[ip\]", Opts);
+        // The last URL passes, after the long runs, so they only ever remove
+        // more than version 7: the scheme is the whole word before "://" (it
+        // may be empty) from a word boundary. Userinfo after every "://" first
+        // (the path is not consumed, so a nested URL loses it too), then the
+        // query and fragment, which run through ( and ).
+        private static readonly Regex UrlUserinfoLastPattern = new Regex(@"(?<![" + SchemeWord + @"])([" + SchemeWord + @"]*://)[^" + Ws + @"/?#'""<>]*@", Opts);
+        private static readonly Regex UrlQueryLastPattern = new Regex(@"(?<![" + SchemeWord + @"])([" + SchemeWord + @"]*://)([^" + Ws + @"?#'""<>]*)(?:[?#][^" + Ws + @"'""<>]*)?", Opts);
+        private static readonly MatchEvaluator Ipv6Evaluator = Ipv6;
+        private static readonly MatchEvaluator Ipv6MappedEvaluator = Ipv6Mapped;
+
+        /// <summary>A compressed IPv6 match must hold a digit, so a C++ scope like Face::Add stays.</summary>
         private static string Ipv6(Match match)
         {
             string value = match.Value;
@@ -212,37 +285,64 @@ namespace RealitySE
             return value;
         }
 
-        private static readonly Regex[] ScrubPatterns =
+        private static string Ipv6Mapped(Match match)
         {
-            // A URL loses any user:password@ first, up to the last '@' before
-            // the path, as the server's (?:[^\s/?#'"<>]*@)? does.
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^\s/?#'""<>]*@", Opts),
-            new Regex(@"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#]*)[?#]\S*", Opts),
-            new Regex(@"\b[Bb][Ee][Aa][Rr][Ee][Rr]\s+[A-Za-z0-9._~+/=-]+", Opts),
-            new Regex(@"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", Opts),
-            new Regex(@"\bgt_[A-Za-z0-9_]+", Opts),
-            new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", Opts),
-            // A home folder is the whole segment up to the next slash, quote,
-            // <, >, ':' or end of line, spaces included (contract 5). The name
-            // may be empty (C:\Users\/...), as on the server.
-            new Regex(@"[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^/\\'""<>:\r\n]*", Opts | RegexOptions.IgnoreCase),
-            new Regex(@"/Users/[^/\\'""<>:\r\n]*", Opts),
-            new Regex(@"/home/[^/\\'""<>:\r\n]*", Opts),
-            new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", Opts),
-            Ipv6Pattern,
-            // Runs of 32 or more, last as on the server: see ScrubLongRuns.
-            LongRunPattern,
-        };
+            return match.Value.Contains("::") ? "[ip]" : match.Value;
+        }
 
-        private static readonly string[] ScrubReplacements =
+        private static bool IsAsciiWord(char c)
         {
-            "$1", "$1", "[token]", "[token]", "[token]", "[email]", "~", "~", "~", "[ip]", "[ip]", "[token]",
-        };
+            return IsAsciiLetterOrDigit(c) || c == '_';
+        }
+
+        private static bool IsJwtChar(char c)
+        {
+            return IsAsciiLetterOrDigit(c) || c == '_' || c == '-';
+        }
+
+        private static int JwtSegmentEnd(string text, int at)
+        {
+            while (at < text.Length && IsJwtChar(text[at])) at++;
+            return at;
+        }
+
+        /// <summary>
+        /// Version 7's JWT rule, eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*
+        /// after an ASCII word boundary, in linear time (contract version 8): when
+        /// the first start in a [A-Za-z0-9_-] segment fails, every later start in
+        /// it fails the same way, so the rest of the segment is skipped.
+        /// </summary>
+        private static string ReplaceJwts(string text)
+        {
+            StringBuilder output = null;
+            int copied = 0;
+            int at = 0;
+            while (at + 3 <= text.Length)
+            {
+                int start = text.IndexOf("eyJ", at, StringComparison.Ordinal);
+                if (start < 0) break;
+                if (start > 0 && IsAsciiWord(text[start - 1])) { at = start + 1; continue; }
+                int first = JwtSegmentEnd(text, start + 3);
+                int end = -1;
+                if (first > start + 3 && first < text.Length && text[first] == '.')
+                {
+                    int second = JwtSegmentEnd(text, first + 1);
+                    if (second > first + 1 && second < text.Length && text[second] == '.') end = JwtSegmentEnd(text, second + 1);
+                }
+                if (end < 0) { at = JwtSegmentEnd(text, start); continue; }
+                if (output == null) output = new StringBuilder(text.Length);
+                output.Append(text, copied, start - copied).Append("[token]");
+                copied = end;
+                at = end;
+            }
+            if (output == null) return text;
+            return output.Append(text, copied, text.Length - copied).ToString();
+        }
 
         private static readonly Regex[] TemplatePatterns =
         {
             new Regex(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", Opts),
-            new Regex(@"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+", Opts),
+            new Regex(@"(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]*://\S+", Opts),
             new Regex("\"[^\"]*\"|'[^']*'", Opts),
             new Regex(@"\b[0-9a-fA-F]{8,}\b", Opts),
             new Regex(@"\d+(\.\d+)?", Opts),
@@ -256,25 +356,36 @@ namespace RealitySE
         /// <summary>How many times <see cref="Scrub(string)"/> ran on this thread. A diagnostic for tests.</summary>
         [ThreadStatic] public static int ScrubCallsOnThisThread;
 
-        /// <summary>The contract's device scrub: emails, tokens, gt_ keys, long runs, IPs, home paths, URL query and fragment.</summary>
+        /// <summary>
+        /// The contract's device scrub, in the server's order: URL, Bearer, JWT,
+        /// gt_, email, Windows home, Unix home, IPv4, IPv6 full, IPv6 short, long
+        /// runs, glued emails, IPv4-mapped IPv6, then the last URL passes (userinfo, query).
+        /// </summary>
         public static string Scrub(string text)
         {
             ScrubCallsOnThisThread++;
             if (string.IsNullOrEmpty(text)) return text ?? "";
-            string output = text;
-            for (int i = 0; i < ScrubPatterns.Length; i++)
-            {
-                if (ScrubPatterns[i] == LongRunPattern) output = ScrubLongRuns(output);
-                else if (ScrubPatterns[i] == Ipv6Pattern) output = Ipv6Pattern.Replace(output, Ipv6Evaluator);
-                else output = ScrubPatterns[i].Replace(output, ScrubReplacements[i]);
-            }
-            return output;
+            string output = UrlPattern.Replace(text, "$1$2");
+            output = BearerPattern.Replace(output, "[token]");
+            output = ReplaceJwts(output);
+            output = GtKeyPattern.Replace(output, "[token]");
+            output = EmailPattern.Replace(output, "[email]");
+            output = WindowsHomePattern.Replace(output, "~");
+            output = UnixHomePattern.Replace(output, "~");
+            output = Ipv4Pattern.Replace(output, "[ip]");
+            output = Ipv6FullPattern.Replace(output, "[ip]");
+            output = Ipv6Pattern.Replace(output, Ipv6Evaluator);
+            output = ScrubLongRuns(output);
+            output = ReplaceGluedEmails(output);
+            output = Ipv6MappedPattern.Replace(output, Ipv6MappedEvaluator);
+            output = UrlUserinfoLastPattern.Replace(output, "$1");
+            return UrlQueryLastPattern.Replace(output, "$1$2");
         }
 
         /// <summary>
         /// The scrub for a field with a length limit: the input is cut to 4
-        /// times the limit before scrubbing (some rules are quadratic in the
-        /// input) and to the limit after.
+        /// times the limit before scrubbing and to the limit after, so a huge
+        /// log line never costs more than a bounded scrub.
         /// </summary>
         public static string Scrub(string text, int limit)
         {

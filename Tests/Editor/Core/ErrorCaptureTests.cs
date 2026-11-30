@@ -81,8 +81,8 @@ namespace RealitySE.Tests
             string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ThisFile()), "scrub-vectors.json");
             List<object> cases = RavensightJson.GetArray(RavensightJson.Parse(System.IO.File.ReadAllText(path)), "cases");
             Assert.NotNull(cases);
-            Assert.Equal(7L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
-            Assert.True(cases.Count >= 70, "the shared fixture has " + cases.Count + " cases, expected at least 70");
+            Assert.Equal(8L, System.Convert.ToInt64(RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["version"] : null));
+            Assert.True(cases.Count == 132, "the shared fixture has " + cases.Count + " cases, expected 132");
             List<string> failures = new List<string>();
             foreach (object item in cases)
             {
@@ -91,8 +91,41 @@ namespace RealitySE.Tests
                 string expected = RavensightJson.GetString(item, "out", null);
                 string actual = RavensightErrorRules.Scrub(input);
                 if (expected != actual) failures.Add(name + ": expected \"" + expected + "\", got \"" + actual + "\"");
+                string again = RavensightErrorRules.Scrub(expected);
+                if (again != expected) failures.Add(name + ": the expected output is not stable, a scrub of it gave \"" + again + "\"");
                 string twice = RavensightErrorRules.Scrub(actual);
                 if (twice != actual) failures.Add(name + ": not idempotent, a second scrub gave \"" + twice + "\"");
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
+        }
+
+        /// <summary>
+        /// Contract version 8: every timing case in the shared vectors (a long
+        /// adversarial input through the raw scrub, no cut first) finishes in
+        /// its time limit, so no rule is quadratic.
+        /// </summary>
+        [Fact]
+        public void ScrubFinishesEverySharedTimingCaseInTime()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ThisFile()), "scrub-vectors.json");
+            object timing = RavensightJson.Parse(System.IO.File.ReadAllText(path)) is Dictionary<string, object> root ? root["timing"] : null;
+            Assert.NotNull(timing);
+            long length = System.Convert.ToInt64(((Dictionary<string, object>)timing)["length"]);
+            long maxMs = System.Convert.ToInt64(((Dictionary<string, object>)timing)["max_ms"]);
+            List<object> cases = RavensightJson.GetArray(timing, "cases");
+            Assert.True(cases.Count == 51, "the shared fixture has " + cases.Count + " timing cases, expected 51");
+            List<string> failures = new List<string>();
+            foreach (object item in cases)
+            {
+                string repeat = RavensightJson.GetString(item, "repeat", "");
+                System.Text.StringBuilder input = new System.Text.StringBuilder(RavensightJson.GetString(item, "prefix", ""));
+                int body = 0;
+                while (body < length) { input.Append(repeat); body += repeat.Length; }
+                input.Append(RavensightJson.GetString(item, "suffix", ""));
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                RavensightErrorRules.Scrub(input.ToString());
+                watch.Stop();
+                if (watch.ElapsedMilliseconds >= maxMs) failures.Add(RavensightJson.GetString(item, "name", "") + ": " + watch.ElapsedMilliseconds + " ms");
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures));
         }

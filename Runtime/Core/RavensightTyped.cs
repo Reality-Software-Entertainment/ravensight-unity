@@ -13,7 +13,8 @@ namespace RealitySE
 
     /// <summary>
     /// Builds the reserved <c>rs_*</c> property sets for the typed events:
-    /// purchase, resource, progression, error and health. Each builder only
+    /// purchase, resource, progression, error, health, ad,
+    /// attribution and position. Each builder only
     /// shapes a name and a data map; the caller hands them to the ordinary
     /// track call, so queueing, batching, retries and opt out are unchanged.
     ///
@@ -161,6 +162,22 @@ namespace RealitySE
                 return "a currency needs a revenue";
             }
             return null;
+        }
+
+        /// <summary>
+        /// One sampled position (see <c>RavensightClient.SamplePositions</c>):
+        /// <c>rs_position</c> with <c>rs_kind</c> <c>position</c>, <c>rs_x</c>,
+        /// <c>rs_y</c> and <c>level</c>. A position is never a level start,
+        /// completion or death.
+        /// </summary>
+        public static RavensightTypedEvent Position(double x, double y, string level)
+        {
+            Dictionary<string, object> data = new Dictionary<string, object>();
+            data[KindKey] = "position";
+            data["rs_x"] = x;
+            data["rs_y"] = y;
+            data["level"] = level;
+            return Make("rs_position", data);
         }
 
         /// <summary>The attribution event (see <c>RavensightClient.SetAttribution</c>).</summary>
