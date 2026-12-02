@@ -127,6 +127,36 @@ namespace RealitySE
             return Proof(nonceHex, "game", (string)runnerChallenge);
         }
 
+        /// <summary>
+        /// The hello's pause_mode, unscaled_time and capabilities (contract
+        /// section 3, the vectors' hello_modes). Unity always has an engine
+        /// clock; the argument keeps the rule whole: "none" (no engine clock,
+        /// no handler) says unknown and lists nothing, whatever the game declared.
+        /// </summary>
+        public static Dictionary<string, object> HelloMode(bool engineClock, bool hooked, bool unscaledTimeStops)
+        {
+            Dictionary<string, object> mode = new Dictionary<string, object>();
+            if (hooked)
+            {
+                mode["pause_mode"] = "callback";
+                mode["unscaled_time"] = unscaledTimeStops ? "stops" : "keeps_running";
+            }
+            else if (engineClock)
+            {
+                mode["pause_mode"] = "engine";
+                mode["unscaled_time"] = "keeps_running";
+            }
+            else
+            {
+                mode["pause_mode"] = "none";
+                mode["unscaled_time"] = "unknown";
+                mode["capabilities"] = new List<object>();
+                return mode;
+            }
+            mode["capabilities"] = new List<object> { "pause", "resume", "time_scale", "advance", "state" };
+            return mode;
+        }
+
         /// <summary>Whether the channel may start (contract section 1).</summary>
         public static bool ShouldActivate(Func<string, string> env, string platform, bool switchedOff)
         {
@@ -356,26 +386,35 @@ namespace RealitySE
             }
             else if (Paused && _watchdogAt >= 0 && _realNow >= _watchdogAt)
             {
-                Move(false, Scale);
+                bool refused = ForceResume(Scale);
                 _watchdogAt = -1;
                 _out.Add(new Dictionary<string, object>
                 {
                     { "jsonrpc", "2.0" }, { "method", "auto_resumed" },
-                    { "params", new Dictionary<string, object> { { "reason", "timeout" }, { "clock_ms", ClockMs } } }
+                    { "params", new Dictionary<string, object> { { "reason", "timeout" }, { "clock_ms", ClockMs }, { "handler_refused", refused } } }
                 });
             }
         }
 
-        /// <summary>The runner is gone: the game's own clock comes back.</summary>
+        /// <summary>
+        /// Ends a pause whatever the game answers (contract section 4, rules 1
+        /// and 2): the handler is asked once, and the state runs at the given
+        /// scale even when it refuses or throws. True when it refused.
+        /// </summary>
+        private bool ForceResume(double scale)
+        {
+            bool refused = !Move(false, scale);
+            Paused = false;
+            Scale = scale;
+            return refused;
+        }
+
+        /// <summary>The runner is gone: the game's own clock comes back, whatever the handler answers.</summary>
         public void DisconnectRunner()
         {
             _advance = null;
             _watchdogAt = -1;
-            if (!Move(false, InitialScale))
-            {
-                Paused = false;
-                Scale = InitialScale;
-            }
+            ForceResume(InitialScale);
         }
     }
 
@@ -413,15 +452,19 @@ namespace RealitySE
         public bool Authenticated { get; private set; }
         public bool Closed { get; private set; }
 
-        /// <summary>The hello params' fixed part; the caller adds sdk, engine and modes.</summary>
-        public Dictionary<string, object> HelloParams(string runId)
+        /// <summary>
+        /// The hello params: the fixed part plus <see cref="RavensightPlaytestControl.HelloMode"/>'s
+        /// pause_mode, unscaled_time and capabilities. The caller adds sdk and engine.
+        /// </summary>
+        public Dictionary<string, object> HelloParams(string runId, Dictionary<string, object> mode)
         {
-            return new Dictionary<string, object>
+            Dictionary<string, object> p = new Dictionary<string, object>
             {
                 { "protocol", RavensightPlaytestControl.Protocol }, { "game_challenge", _gameChallenge }, { "run_id", runId },
-                { "capabilities", new List<object> { "pause", "resume", "time_scale", "advance", "state" } },
                 { "clock_ms", Core.ClockMs }, { "frame", Core.Frames }
             };
+            foreach (KeyValuePair<string, object> kv in mode) p[kv.Key] = kv.Value;
+            return p;
         }
 
         public void Tick(double realMs, double? scaledMs)

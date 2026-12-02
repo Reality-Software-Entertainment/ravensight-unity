@@ -107,13 +107,22 @@ namespace RealitySE.Tests
             foreach (object o in RavensightJson.GetArray(Vectors(), "sessions"))
             {
                 Dictionary<string, object> session = RavensightJson.AsObject(o);
-                RavensightTimeCore core = new RavensightTimeCore();
+                // "handler": true runs with a recording game handler that accepts
+                // until a handler_refuses step says otherwise.
+                bool refuses = false;
+                double? lastAsked = null;
+                Func<double, bool> recorder = scale => { lastAsked = scale; return !refuses; };
+                bool hooked = session.ContainsKey("handler") && (bool)session["handler"];
+                RavensightTimeCore core = hooked ? new RavensightTimeCore(1.0, recorder) : new RavensightTimeCore();
                 List<Dictionary<string, object>> held = new List<Dictionary<string, object>>();
                 foreach (object s in RavensightJson.GetArray(session, "steps"))
                 {
                     Dictionary<string, object> step = RavensightJson.AsObject(s);
                     string label = session["name"] + ": " + RavensightJson.Write(step);
-                    if (step.ContainsKey("frame"))
+                    if (step.ContainsKey("handler_refuses")) refuses = (bool)step["handler_refuses"];
+                    else if (step.ContainsKey("expect_handler_scale"))
+                        Assert.True(lastAsked.HasValue && Same(lastAsked.Value, step["expect_handler_scale"]), label + " (handler last asked " + lastAsked + ")");
+                    else if (step.ContainsKey("frame"))
                     {
                         Dictionary<string, object> f = RavensightJson.AsObject(step["frame"]);
                         core.Frame((double)f["real_ms"], f.ContainsKey("scaled_ms") ? (double?)(double)f["scaled_ms"] : null);
@@ -123,6 +132,11 @@ namespace RealitySE.Tests
                     {
                         Dictionary<string, object> answer = core.Handle(step["request"]);
                         if (step["expect"] is string) Assert.True(answer == null, label);
+                        else if (RavensightJson.AsObject(step["expect"]).ContainsKey("error"))
+                        {
+                            Assert.True(answer != null && answer.ContainsKey("error"), label);
+                            Assert.True(Same(RavensightJson.AsObject(answer["error"])["code"], RavensightJson.AsObject(step["expect"])["error"]), label + " code");
+                        }
                         else
                         {
                             Assert.True(answer != null && answer.ContainsKey("result"), label);
@@ -155,6 +169,25 @@ namespace RealitySE.Tests
         }
 
         [Fact]
+        public void HelloModeVectors()
+        {
+            int rows = 0;
+            foreach (object o in RavensightJson.GetArray(RavensightJson.AsObject(Vectors()["hello_modes"]), "cases"))
+            {
+                Dictionary<string, object> c = RavensightJson.AsObject(o);
+                if (!(bool)c["engine_clock"]) continue; // Unity always has an engine clock
+                rows++;
+                Dictionary<string, object> got = RavensightPlaytestControl.HelloMode(true, (bool)c["handler"], (bool)c["unscaled_time_stops"]);
+                Dictionary<string, object> want = RavensightJson.AsObject(c["expect"]);
+                string name = (string)c["name"];
+                Assert.True(Equals(want["pause_mode"], got["pause_mode"]), name + " pause_mode");
+                Assert.True(Equals(want["unscaled_time"], got["unscaled_time"]), name + " unscaled_time");
+                Assert.Equal(RavensightJson.Write(want["capabilities"]), RavensightJson.Write(got["capabilities"]));
+            }
+            Assert.Equal(3, rows);
+        }
+
+        [Fact]
         public void ARefusingHandlerAnswersMinus32000AndChangesNothing()
         {
             RavensightTimeCore core = new RavensightTimeCore(1.0, s => false);
@@ -174,19 +207,20 @@ namespace RealitySE.Tests
             private readonly List<byte> _buf = new List<byte>();
             public double EngineScale = 1.0;
             public RavensightPlaytestChannel Channel;
+            /// <summary>Makes the game's handler refuse every scale (EngineScale stays put).</summary>
+            public bool Refuse;
+            public readonly List<double> Asked = new List<double>();
 
             public Runner()
             {
                 Listener.Start();
                 int port = ((IPEndPoint)Listener.LocalEndpoint).Port;
-                RavensightTimeCore core = new RavensightTimeCore(1.0, s => { EngineScale = s; return true; });
+                RavensightTimeCore core = new RavensightTimeCore(1.0, s => { Asked.Add(s); if (Refuse) return false; EngineScale = s; return true; });
                 RavensightPlaytestChannel channel = null;
                 channel = new RavensightPlaytestChannel(port, Nonce, core, () =>
                 {
-                    Dictionary<string, object> p = channel.HelloParams("run_live");
+                    Dictionary<string, object> p = channel.HelloParams("run_live", RavensightPlaytestControl.HelloMode(true, false, false));
                     p["sdk"] = "unity";
-                    p["pause_mode"] = "engine";
-                    p["unscaled_time"] = "keeps_running";
                     return new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", 0 }, { "method", "hello" }, { "params", p } };
                 });
                 Channel = channel;
@@ -294,6 +328,46 @@ namespace RealitySE.Tests
                 r.Run(() => r.Channel.Closed, 2000);
                 Assert.True(r.Channel.Closed);
                 Assert.Equal(1.0, r.EngineScale);
+            }
+        }
+
+        /// <summary>
+        /// The game's handler refuses the watchdog's resume: the pause still
+        /// ends, the runner hears handler_refused, the clock counts again, and
+        /// the next pause asks the handler as usual.
+        /// </summary>
+        [Fact]
+        public void TheWatchdogEndsAPauseTheHandlerRefusesLive()
+        {
+            using (Runner r = new Runner())
+            {
+                Dictionary<string, object> hello = r.Read();
+                Assert.Equal("engine", RavensightJson.AsObject(hello["params"])["pause_mode"]);
+                r.Prove(hello);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\",\"params\":{\"timeout_ms\":1000}}");
+                Assert.True((bool)Result(r.Read())["paused"]);
+                r.Refuse = true;
+                Dictionary<string, object> note = r.Read();
+                Assert.True(note != null && "auto_resumed".Equals(note["method"]), "auto_resumed");
+                Assert.True((bool)RavensightJson.AsObject(note["params"])["handler_refused"], "handler_refused");
+                Assert.Equal(new List<double> { 0.0, 1.0 }, r.Asked);
+                Assert.False(r.Channel.Core.Paused);
+                Assert.Equal(1.0, r.Channel.Core.EngineScale);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"state\"}");
+                Dictionary<string, object> state = Result(r.Read());
+                Assert.False((bool)state["paused"]);
+                r.Refuse = false;
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"pause\"}");
+                Assert.True((bool)Result(r.Read())["paused"]);
+                Assert.Equal(new List<double> { 0.0, 1.0, 0.0 }, r.Asked);
+                r.Refuse = true;
+                r.Peer.Shutdown(SocketShutdown.Both);
+                r.Peer.Dispose();
+                r.Peer = null;
+                r.Run(() => r.Channel.Closed, 2000);
+                Assert.True(r.Channel.Closed);
+                Assert.False(r.Channel.Core.Paused);
+                Assert.Equal(1.0, r.Asked[r.Asked.Count - 1]);
             }
         }
 

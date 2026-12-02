@@ -947,7 +947,10 @@ down (`RavensightPlaytestTime`, which installs itself).
   sent to Ravensight and nothing is charged.
 - **A pause always ends.** After 30 seconds without word from the runner the
   game resumes by itself, and it resumes at once if the runner goes away.
-  The runner can never set a scale above 1.
+  Your `OnPlaytestTimeScale` (below) is asked once for the running scale; if
+  it returns `false` or throws, the SDK still leaves the paused state and
+  tells the runner, so only your own code can keep your game still. The
+  runner can never set a scale above 1.
 - **How it pauses.** `Time.timeScale = 0` and `AudioListener.pause = true`;
   slow motion sets `Time.timeScale` and scales `Time.fixedDeltaTime` with it.
   Your own values come back when the runner lets go. Anything on unscaled

@@ -17,7 +17,9 @@ namespace RealitySE
     /// slow motion sets Time.timeScale and scales Time.fixedDeltaTime with it.
     /// Your own time scale, fixed step and audio state come back when the
     /// runner lets go. A pause always ends: after its timeout without word from
-    /// the runner, and at once if the runner goes away.
+    /// the runner, and at once if the runner goes away, even when
+    /// <see cref="OnPlaytestTimeScale"/> refuses the running scale (the runner
+    /// is told the handler refused).
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class RavensightPlaytestTime : MonoBehaviour
@@ -83,12 +85,10 @@ namespace RealitySE
             RavensightPlaytestChannel channel = null;
             channel = new RavensightPlaytestChannel(port, nonce, core, () =>
             {
-                Dictionary<string, object> p = channel.HelloParams(runId);
+                Dictionary<string, object> p = channel.HelloParams(runId, RavensightPlaytestControl.HelloMode(true, _callback, UnscaledTimeStops));
                 p["sdk"] = "unity";
                 p["sdk_version"] = RavensightClient.SdkVersion;
                 p["engine"] = "Unity " + Application.unityVersion;
-                p["pause_mode"] = _callback ? "callback" : "engine";
-                p["unscaled_time"] = _callback && UnscaledTimeStops ? "stops" : "keeps_running";
                 return new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", 0 }, { "method", "hello" }, { "params", p } };
             });
             _channel = channel;
