@@ -443,6 +443,8 @@ namespace RealitySE
     {
         public const int ConnectAttempts = 40;
         public const int ConnectIntervalMs = 250;
+        /// <summary>The longest one answer may wait for the CLI to read it before the link closes.</summary>
+        public const int SendTimeoutMs = 10000;
         private const int MaxChunk = 65536;
 
         private readonly int _port;
@@ -474,7 +476,7 @@ namespace RealitySE
             if (Closed) return false;
             _realNow += realMs;
             try { return Pump(); }
-            catch (Exception) { Close(); return false; }
+            catch (Exception e) { Close("read: " + e.GetType().Name); return false; }
         }
 
         /// <summary>The next request, in the order the CLI sent them.</summary>
@@ -501,7 +503,7 @@ namespace RealitySE
             if (_socket == null)
             {
                 if (_realNow < _nextAttemptMs) return true;
-                if (_attempts >= ConnectAttempts) { Close(); return false; }
+                if (_attempts >= ConnectAttempts) { Close("no CLI to connect to"); return false; }
                 _attempts++;
                 _nextAttemptMs = _realNow + ConnectIntervalMs;
                 _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
@@ -520,6 +522,11 @@ namespace RealitySE
                     _socket = null;
                     return true;
                 }
+                // Unity's Mono leaves a socket that connected asynchronously non-blocking, and a frame is far larger than
+                // the socket's buffer: a non-blocking send then fails with WouldBlock part way through a PNG and the link
+                // closes. Answers are written whole, waiting at most SendTimeoutMs for the CLI to read.
+                _socket.Blocking = true;
+                _socket.SendTimeout = SendTimeoutMs;
             }
             if (!_helloSent)
             {
@@ -530,10 +537,10 @@ namespace RealitySE
             while (_socket != null && _socket.Poll(0, SelectMode.SelectRead))
             {
                 int available = _socket.Available;
-                if (available == 0) { Close(); return false; }
+                if (available == 0) { Close("the CLI closed the link"); return false; }
                 byte[] chunk = new byte[Math.Min(available, MaxChunk)];
                 int read = _socket.Receive(chunk);
-                if (read <= 0) { Close(); return false; }
+                if (read <= 0) { Close("the CLI closed the link"); return false; }
                 for (int i = 0; i < read; i++) _buffer.Add(chunk[i]);
                 if (_buffer.Count > MaxChunk * 4) break;
             }
@@ -542,17 +549,17 @@ namespace RealitySE
                 int end = _buffer.IndexOf((byte)10);
                 if (end == -1)
                 {
-                    if (_buffer.Count > RavensightPlaytestPipe.MaxLineBytes) { Close(); return false; }
+                    if (_buffer.Count > RavensightPlaytestPipe.MaxLineBytes) { Close("a line too long"); return false; }
                     break;
                 }
-                if (end > RavensightPlaytestPipe.MaxLineBytes) { Close(); return false; }
+                if (end > RavensightPlaytestPipe.MaxLineBytes) { Close("a line too long"); return false; }
                 string line = Encoding.ASCII.GetString(_buffer.GetRange(0, end).ToArray());
                 _buffer.RemoveRange(0, end + 1);
                 if (!Authenticated)
                 {
                     // The CLI must prove the nonce before anything is obeyed.
                     string proof = RavensightPlaytestPipe.VerifyRunner(line, _nonce, _gameChallenge);
-                    if (proof == null) { Close(); return false; }
+                    if (proof == null) { Close("the CLI did not prove the launch secret"); return false; }
                     Reply(proof);
                     Reply(_helloLine);
                     if (Closed) return false;
@@ -560,7 +567,7 @@ namespace RealitySE
                     continue;
                 }
                 RavensightPipeRequest request = RavensightPlaytestPipe.Parse(line);
-                if (request.Seq < 0) { Close(); return false; }
+                if (request.Seq < 0) { Close("an unreadable request"); return false; }
                 if (request.Kind == null) { Reply(RavensightPlaytestPipe.Error(request.Seq, request.Reason)); continue; }
                 _queue.Enqueue(request);
             }
@@ -575,13 +582,22 @@ namespace RealitySE
                 int sent = 0;
                 while (sent < bytes.Length) sent += _socket.Send(bytes, sent, bytes.Length - sent, SocketFlags.None);
             }
-            catch (Exception) { Close(); }
+            catch (Exception e) { Close("write: " + e.GetType().Name + (e is SocketException ? " " + ((SocketException)e).SocketErrorCode : "")); }
         }
+
+        /// <summary>Why the link closed, for the game's log; null while it is open.</summary>
+        public string CloseReason { get; private set; }
 
         public void Close()
         {
+            Close("closed by the game");
+        }
+
+        private void Close(string reason)
+        {
             if (Closed) return;
             Closed = true;
+            CloseReason = reason;
             _queue.Clear();
             if (_socket != null)
             {

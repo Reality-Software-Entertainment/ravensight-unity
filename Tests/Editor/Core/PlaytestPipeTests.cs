@@ -225,6 +225,18 @@ namespace RealitySE.Tests
                 int got = 0;
                 while (got < 3) got += cli.Receive(body, got, 3 - got, SocketFlags.None);
                 Assert.Equal(new byte[] { 1, 2, 3 }, body);
+                // A frame far larger than the socket's buffer goes out whole while the CLI reads it slowly.
+                byte[] big = new byte[4 * 1024 * 1024];
+                for (int i = 0; i < big.Length; i++) big[i] = (byte)(i * 7);
+                System.Threading.Tasks.Task<byte[]> slow = System.Threading.Tasks.Task.Run(() =>
+                {
+                    System.Threading.Thread.Sleep(300);
+                    return ReadFrame(cli, 4);
+                });
+                link.ReplyFrame(4, 2048, 1024, big);
+                Assert.False(link.Closed);
+                Assert.True(slow.Wait(10000));
+                Assert.Equal(big, slow.Result);
                 cli.Dispose();
                 for (int i = 0; i < 200 && link.Tick(16); i++) System.Threading.Thread.Sleep(2);
                 Assert.True(link.Closed);
@@ -267,6 +279,31 @@ namespace RealitySE.Tests
                 link.Dispose();
                 listener.Stop();
             }
+        }
+
+        /// <summary>One frame answer read off the socket: its header, then exactly its PNG bytes.</summary>
+        private static byte[] ReadFrame(Socket s, int seq)
+        {
+            StringBuilder sb = new StringBuilder();
+            byte[] one = new byte[1];
+            while (true)
+            {
+                if (s.Receive(one) != 1) throw new InvalidOperationException("closed");
+                if (one[0] == 10) break;
+                sb.Append((char)one[0]);
+            }
+            string[] parts = sb.ToString().Split(' ');
+            if (parts[0] != "RSPT1" || parts[1] != "frame" || parts[2] != seq.ToString()) throw new InvalidOperationException(sb.ToString());
+            byte[] body = new byte[int.Parse(parts[5])];
+            int got = 0;
+            while (got < body.Length)
+            {
+                int n = s.Receive(body, got, Math.Min(65536, body.Length - got), SocketFlags.None);
+                if (n <= 0) throw new InvalidOperationException("closed");
+                got += n;
+                System.Threading.Thread.Sleep(1);
+            }
+            return body;
         }
 
         private static void Send(Socket s, string text)

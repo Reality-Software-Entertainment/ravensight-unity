@@ -153,6 +153,7 @@ namespace RealitySE
             if (_link == null) return;
             if (!_link.Tick(Time.unscaledDeltaTime * 1000.0))
             {
+                Debug.Log("[Ravensight] playtest frames link ended: " + (_link.CloseReason ?? "closed"));
                 End();
                 return;
             }
@@ -163,6 +164,12 @@ namespace RealitySE
                 try { answer = Handle(request); }
                 catch (Exception) { answer = RavensightPlaytestPipe.Error(request.Seq, "failed"); }
                 if (answer != null && _link != null) _link.Reply(answer);
+            }
+            if (_link != null && _link.Closed)
+            {
+                Debug.Log("[Ravensight] playtest frames link ended: " + (_link.CloseReason ?? "closed"));
+                End();
+                return;
             }
             if (_frames.Count > 0 && !_capturing) StartCoroutine(Capture());
         }
@@ -238,6 +245,7 @@ namespace RealitySE
                         _frameWidth = width;
                         _frameHeight = height;
                         _link.ReplyFrame(seq, width, height, png);
+                        if (_link.Closed) Debug.Log("[Ravensight] playtest frames link ended: " + _link.CloseReason);
                     }
                 }
             }
