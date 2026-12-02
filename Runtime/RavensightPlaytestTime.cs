@@ -82,10 +82,15 @@ namespace RealitySE
             _initialAudioPause = AudioListener.pause;
             double initial = Time.timeScale > 0f ? Time.timeScale : 1.0;
             RavensightTimeCore core = new RavensightTimeCore(initial, Apply);
+            // The 3D view (RavensightPlaytestView, contract section 9): offered unless the game switched it off.
+            bool view3d = RavensightPlaytestView.Enabled;
+            if (view3d) core.ViewProvider = () => RavensightPlaytestView.Read(core);
             RavensightPlaytestChannel channel = null;
             channel = new RavensightPlaytestChannel(port, nonce, core, () =>
             {
-                Dictionary<string, object> p = channel.HelloParams(runId, RavensightPlaytestControl.HelloMode(true, _callback, UnscaledTimeStops));
+                Dictionary<string, object> mode = RavensightPlaytestControl.HelloMode(true, _callback, UnscaledTimeStops);
+                Dictionary<string, object> p = channel.HelloParams(runId, mode);
+                p["capabilities"] = RavensightView3dWire.Capabilities(mode, view3d);
                 p["sdk"] = "unity";
                 p["sdk_version"] = RavensightClient.SdkVersion;
                 p["engine"] = "Unity " + Application.unityVersion;
@@ -112,6 +117,7 @@ namespace RealitySE
             if (_channel == null || _channel.Closed) return;
             // Engine mode: deltaTime is already scaled by Time.timeScale. With the
             // game's own handler the core works game time out from its scale.
+            RavensightPlaytestView.Sample();
             double real = Time.unscaledDeltaTime * 1000.0;
             if (_callback) _channel.Tick(real, null);
             else _channel.Tick(real, Time.deltaTime * 1000.0);

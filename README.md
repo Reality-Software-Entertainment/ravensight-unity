@@ -966,6 +966,30 @@ static void UseMyClock()
 }
 ```
 
+### 3D view for the playtest
+
+While the pause hook is connected, the runner can also read your game's 3D
+view (`RavensightPlaytestView`) to find a player stuck on geometry or fallen
+out of the world, a camera inside a wall or upside down, and moves that get
+nowhere, with no model call. Only the runner that launched the game reads it;
+nothing is sent to Ravensight. By default it reads `Camera.main`, the object
+tagged `Player` (its `CharacterController`, else its `Rigidbody`) and the
+bounds of the static colliders in the loaded scenes. Another camera rig or
+player? Answer it yourself, in metres with Y up:
+
+```csharp
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void MyView()
+{
+    RavensightPlaytestView.Provider = () => MyRig.Camera == null ? null : new RavensightView3d
+    {
+        Camera = new RavensightCamera3d { Position = V(MyRig.Camera.position), Forward = V(MyRig.Camera.forward), Up = V(MyRig.Camera.up) },
+        Player = new RavensightBody3d { Name = "Hero", Position = V(MyHero.position), Velocity = V(MyHero.Velocity), Grounded = MyHero.OnGround },
+    };
+    // RavensightPlaytestView.Enabled = false; // keep the pause hook, offer no view
+}
+```
+
 ## Running the tests
 
 The `Runtime/Core` tests drive `RavensightClient` with a fake transport, a fake

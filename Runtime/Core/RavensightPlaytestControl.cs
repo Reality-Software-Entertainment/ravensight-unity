@@ -213,6 +213,13 @@ namespace RealitySE
         public double ClockMs { get; private set; }
         public long Frames { get; private set; }
         public bool Busy { get { return _advance != null; } }
+
+        /// <summary>
+        /// The game's 3D view for <c>state</c> with <c>view3d: true</c> (contract
+        /// section 9), or null when the game offers none. Called on the thread
+        /// that ticks the channel.
+        /// </summary>
+        public Func<RavensightView3d> ViewProvider { get; set; }
         public double EngineScale { get { return Paused ? 0.0 : Scale; } }
 
         public Dictionary<string, object> State()
@@ -351,8 +358,17 @@ namespace RealitySE
                     return null;
                 }
                 case "state":
+                {
+                    object wantView;
+                    p.TryGetValue("view3d", out wantView);
+                    if (p.ContainsKey("view3d") && !(wantView is bool)) return Error(id, -32602, "view3d must be true or false");
                     if (Paused && _watchdogAt >= 0) Arm(_timeoutMs);
-                    return Ok(id);
+                    Dictionary<string, object> answer = Ok(id);
+                    Func<RavensightView3d> provider = ViewProvider;
+                    if (true.Equals(wantView) && provider != null)
+                        ((Dictionary<string, object>)answer["result"])["view3d"] = RavensightView3dWire.Answer(provider);
+                    return answer;
+                }
                 default:
                     return Error(id, -32601, "unknown method");
             }
