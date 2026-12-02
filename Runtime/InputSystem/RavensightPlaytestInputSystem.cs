@@ -63,6 +63,17 @@ namespace RealitySE
 
         public void Pointer(Vector2 screen, int button, bool? down)
         {
+            // A locked cursor stays put: a click there presses a button and never turns a first person view.
+            if (Cursor.lockState != CursorLockMode.None)
+            {
+                if (down.HasValue)
+                {
+                    if (down.Value) _buttons |= 1 << button;
+                    else _buttons &= ~(1 << button);
+                }
+                QueueMouse(Vector2.zero, Vector2.zero);
+                return;
+            }
             Vector2 delta = screen - _position;
             _position = screen;
             if (down.HasValue)
@@ -80,8 +91,8 @@ namespace RealitySE
 
         public void Wheel(Vector2 screen, float notches)
         {
-            Vector2 delta = screen - _position;
-            _position = screen;
+            Vector2 delta = Cursor.lockState != CursorLockMode.None ? Vector2.zero : screen - _position;
+            if (Cursor.lockState == CursorLockMode.None) _position = screen;
             // With the Input System's default uniform scroll range a wheel notch reads as 1.
             float scale = InputSystem.settings != null && InputSystem.settings.scrollDeltaBehavior == InputSettings.ScrollDeltaBehavior.KeepPlatformSpecificInputRange ? 120f : 1f;
             QueueMouse(delta, new Vector2(0f, notches * scale));

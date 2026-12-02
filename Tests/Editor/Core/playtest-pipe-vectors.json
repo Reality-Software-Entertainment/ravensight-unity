@@ -35,7 +35,8 @@
       { "line": "text 12 68c3a9", "kind": "text" },
       { "line": "touch 13 0 down 100 200", "kind": "touch" },
       { "line": "touch 14 9 up 100 200", "kind": "touch" },
-      { "line": "locate 15 Beacon_1", "kind": "locate" }
+      { "line": "locate 15 Beacon_1", "kind": "locate" },
+      { "line": "logs 16", "kind": "logs" }
     ],
     "refused": [
       { "line": "pointer 20 drag left 1 1", "reason": "bad_request" },
@@ -52,6 +53,7 @@
       { "line": "touch 31 10 down 1 1", "reason": "bad_request" },
       { "line": "locate 32 has space", "reason": "bad_request" },
       { "line": "frame 33 extra", "reason": "bad_request" },
+      { "line": "logs 35 extra", "reason": "bad_request" },
       { "line": "jump 34", "reason": "unknown_request" }
     ],
     "unanswerable": ["", "frame", "frame 0", "frame x", "frame 1000000000"]
@@ -60,6 +62,11 @@
     "KeyA": "A", "KeyZ": "Z", "Digit0": "Digit0", "ArrowLeft": "LeftArrow", "ArrowUp": "UpArrow", "Enter": "Enter",
     "Space": "Space", "ShiftLeft": "LeftShift", "ControlLeft": "LeftCtrl", "AltLeft": "LeftAlt", "MetaLeft": "LeftMeta",
     "Escape": "Escape", "Equal": "Equals", "Numpad5": "Numpad5", "NumpadAdd": "NumpadPlus", "F1": "F1", "F12": "F12"
+  },
+  "logs": {
+    "add": [["error", "Coin 3 cannot be reached"], ["log", "not kept"], ["exception", "NullReferenceException: Object reference not set\n  at Lab.Update ()"], ["assert", "Assertion failed"]],
+    "answer": "RSPT1 logs 7 3 error:436f696e20332063616e6e6f742062652072656163686564 exception:4e756c6c5265666572656e6365457863657074696f6e3a204f626a656374207265666572656e6365206e6f7420736574 assert:417373657274696f6e206661696c6564",
+    "empty": "RSPT1 logs 8 0"
   },
   "gamepad": [
     { "standard": 1, "buttons": 64, "left_trigger": 0, "right_trigger": 0 },

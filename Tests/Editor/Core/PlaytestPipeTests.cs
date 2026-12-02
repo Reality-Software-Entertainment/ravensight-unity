@@ -121,6 +121,26 @@ namespace RealitySE.Tests
         }
 
         [Fact]
+        public void LoggedErrorsAreKeptAndAnsweredAsTheVectorsSay()
+        {
+            Dictionary<string, object> v = Section("logs");
+            RavensightPlaytestLogs logs = new RavensightPlaytestLogs();
+            foreach (object o in (List<object>)v["add"])
+            {
+                List<object> e = (List<object>)o;
+                logs.Add((string)e[0], (string)e[1]);
+            }
+            Assert.Equal((string)v["answer"], logs.Take(7));
+            Assert.Equal((string)v["empty"], logs.Take(8));
+            for (int i = 0; i < RavensightPlaytestLogs.MaxKept + 10; i++) logs.Add("error", "e" + i + new string('x', 300));
+            Assert.Equal(RavensightPlaytestLogs.MaxKept, logs.Count);
+            string first = logs.Take(9);
+            Assert.True(first.Length <= RavensightPlaytestLogs.MaxLineBytes, first.Length.ToString());
+            Assert.True(logs.Count > 0, "what did not fit waits for the next ask");
+            Assert.True(first.StartsWith("RSPT1 logs 9 ", StringComparison.Ordinal), first.Substring(0, 30));
+        }
+
+        [Fact]
         public void KeysMapToInputSystemNames()
         {
             foreach (KeyValuePair<string, object> kv in Section("keys"))

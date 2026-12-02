@@ -91,6 +91,7 @@ namespace RealitySE
         private int _frameWidth;
         private int _frameHeight;
         private bool _initialRunInBackground;
+        private readonly RavensightPlaytestLogs _logs = new RavensightPlaytestLogs();
 
         /// <summary>The input systems the game's player settings turn on, as the hello names them.</summary>
         public static string[] InputSystems()
@@ -134,7 +135,8 @@ namespace RealitySE
             Current = this;
             _initialRunInBackground = Application.runInBackground;
             Application.runInBackground = true;
-            List<string> caps = new List<string> { "frames", "names", "locate" };
+            List<string> caps = new List<string> { "frames", "names", "locate", "logs" };
+            Application.logMessageReceivedThreaded += OnLog;
             IRavensightPlaytestInput backend = InputBackend;
             bool started = false;
             try { started = backend != null && backend.Start(); }
@@ -186,6 +188,8 @@ namespace RealitySE
                     return RavensightPlaytestPipe.Names(r.Seq, TargetNames());
                 case "locate":
                     return Locate(r.Seq, r.Name);
+                case "logs":
+                    return _logs.Take(r.Seq);
             }
             if (_input == null) return RavensightPlaytestPipe.Error(r.Seq, "no_input_system");
             float sx, sy;
@@ -360,8 +364,16 @@ namespace RealitySE
             return new double[] { v.x, v.y, v.z };
         }
 
+        /// <summary>Every error, exception and failed assertion the game logs, kept for the CLI's next logs request.</summary>
+        private void OnLog(string condition, string stackTrace, LogType type)
+        {
+            if (condition != null && condition.StartsWith("[Ravensight] playtest frames link", StringComparison.Ordinal)) return;
+            _logs.Add(type == LogType.Exception ? "exception" : type == LogType.Assert ? "assert" : type == LogType.Error ? "error" : null, condition);
+        }
+
         private void End()
         {
+            Application.logMessageReceivedThreaded -= OnLog;
             if (_input != null)
             {
                 try { _input.Stop(); } catch (Exception) { }

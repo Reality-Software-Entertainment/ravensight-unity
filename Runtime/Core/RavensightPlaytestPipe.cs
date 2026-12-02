@@ -37,6 +37,8 @@ namespace RealitySE
     ///   touch &lt;seq&gt; &lt;finger&gt; down|move|up &lt;x&gt; &lt;y&gt;     one finger of a touch screen
     ///   names &lt;seq&gt;                                  RSPT1 names &lt;seq&gt; &lt;count&gt; &lt;name&gt;...
     ///   locate &lt;seq&gt; &lt;name&gt;                          RSPT1 at &lt;seq&gt; &lt;target xyz&gt; &lt;camera xyz&gt; &lt;forward xyz&gt; &lt;radius&gt;
+    ///   logs &lt;seq&gt;                                   RSPT1 logs &lt;seq&gt; &lt;count&gt; &lt;error|exception|assert&gt;:&lt;hex of UTF-8&gt;...
+    ///                                                 the errors the game logged since the last ask, oldest first
     ///   any                                           RSPT1 error &lt;seq&gt; &lt;reason&gt;
     /// Points are pixels of the most recent frame, from its top left.
     /// </summary>
@@ -208,6 +210,7 @@ namespace RealitySE
             {
                 case "frame":
                 case "names":
+                case "logs":
                     if (p.Length != 2) return Bad(r);
                     r.Kind = p[0];
                     return r;
@@ -329,6 +332,68 @@ namespace RealitySE
             double scale = (double)maxEdge / edge;
             width = Math.Max(1, (int)Math.Round(screenWidth * scale));
             height = Math.Max(1, (int)Math.Round(screenHeight * scale));
+        }
+    }
+
+    /// <summary>
+    /// The errors, exceptions and failed assertions the game logs while the
+    /// link runs, kept for the CLI's next <c>logs</c> request: a player's log
+    /// carries no stack trace to tell an error from any other line, so the
+    /// SDK says which lines were errors. Safe to add from any thread. At most
+    /// <see cref="MaxKept"/> are kept (the oldest go first) and each text is
+    /// cut to <see cref="MaxChars"/> characters of its first line.
+    /// </summary>
+    public sealed class RavensightPlaytestLogs
+    {
+        public const int MaxKept = 64;
+        public const int MaxChars = 200;
+        public const int MaxLineBytes = 6000;
+        private readonly object _gate = new object();
+        private readonly Queue<KeyValuePair<string, string>> _kept = new Queue<KeyValuePair<string, string>>();
+
+        /// <summary>One logged entry; level is error, exception or assert, anything else is not kept.</summary>
+        public void Add(string level, string text)
+        {
+            if (level != "error" && level != "exception" && level != "assert") return;
+            string first = (text ?? "").Split('\n')[0].Trim();
+            if (first.Length == 0) return;
+            if (first.Length > MaxChars) first = first.Substring(0, MaxChars);
+            lock (_gate)
+            {
+                if (_kept.Count >= MaxKept) _kept.Dequeue();
+                _kept.Enqueue(new KeyValuePair<string, string>(level, first));
+            }
+        }
+
+        public int Count { get { lock (_gate) return _kept.Count; } }
+
+        /// <summary>The answer to a logs request: as many kept entries, oldest first, as fit in one line.</summary>
+        public string Take(long seq)
+        {
+            List<string> parts = new List<string>();
+            int bytes = 40;
+            lock (_gate)
+            {
+                while (_kept.Count > 0 && parts.Count < 99)
+                {
+                    KeyValuePair<string, string> e = _kept.Peek();
+                    string part = e.Key + ":" + Hex(Encoding.UTF8.GetBytes(e.Value));
+                    if (bytes + part.Length + 1 > MaxLineBytes) break;
+                    _kept.Dequeue();
+                    parts.Add(part);
+                    bytes += part.Length + 1;
+                }
+            }
+            StringBuilder sb = new StringBuilder("RSPT1 logs " + seq.ToString(CultureInfo.InvariantCulture) + " " + parts.Count.ToString(CultureInfo.InvariantCulture));
+            foreach (string p in parts) sb.Append(' ').Append(p);
+            return sb.ToString();
+        }
+
+        private static string Hex(byte[] bytes)
+        {
+            StringBuilder sb = new StringBuilder(bytes.Length * 2);
+            foreach (byte b in bytes) sb.Append(b.ToString("x2"));
+            return sb.ToString();
         }
     }
 
