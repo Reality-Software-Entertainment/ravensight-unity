@@ -995,6 +995,17 @@ static void MyView()
 }
 ```
 
+In a WebGL build the same view reaches a web playtest. When the playtest
+runner opens your page it marks it (`window.__RAVENSIGHT_PLAYTEST__`), and on
+that page only the SDK publishes `window.__ravensightView3d`, a function the
+runner calls to read the view, refreshed every frame, also while
+`Time.timeScale` is 0. It answers exactly what the pause hook would answer, or
+null when there is no view. `Provider` and `Enabled` work the same way. A
+player's page has no marker and gets nothing, and the view is never sent or
+logged. There is no pause hook on the web, so a Rigidbody player's
+`against_wall` describes the latest frame rather than everything since the
+last read.
+
 ## Running the tests
 
 The `Runtime/Core` tests drive `RavensightClient` with a fake transport, a fake
