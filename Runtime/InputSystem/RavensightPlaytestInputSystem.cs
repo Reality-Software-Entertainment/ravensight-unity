@@ -33,6 +33,7 @@ namespace RealitySE
         private int _buttons;
         private InputSettings.BackgroundBehavior? _initialBackground;
 
+        [UnityEngine.Scripting.Preserve]
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Register()
         {

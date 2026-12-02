@@ -50,6 +50,7 @@ namespace RealitySE
 
         public bool ConnectedToRunner { get { return _channel != null && _channel.Authenticated && !_channel.Closed; } }
 
+        [UnityEngine.Scripting.Preserve]
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {

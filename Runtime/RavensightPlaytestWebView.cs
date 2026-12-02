@@ -29,6 +29,7 @@ namespace RealitySE
 
         private RavensightWebView3d _page = null;
 
+        [UnityEngine.Scripting.Preserve]
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {

@@ -105,6 +105,7 @@ namespace RealitySE
             return on.ToArray();
         }
 
+        [UnityEngine.Scripting.Preserve]
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
