@@ -1006,6 +1006,58 @@ logged. There is no pause hook on the web, so a Rigidbody player's
 `against_wall` describes the latest frame rather than everything since the
 last read.
 
+### Frames and input for a local playtest
+
+`ravensight-playtest run --driver unity_driver --native-build MyGame.app`
+plays a Mac player of your game on your own Mac. With this SDK in the build
+the CLI sees the game through its own rendered frames and plays it with the
+game's own input devices (`RavensightPlaytestFrames`, which installs itself):
+
+- **Only in a local playtest.** It starts only in a Windows, macOS or Linux
+  player launched by the CLI with `RAVENSIGHT_PLAYTEST_FRAMES` set. A
+  player's build never has it, so it never opens a connection. Never in the
+  Editor, web or mobile builds. Set `RavensightPlaytestFrames.Enabled = false`
+  before the first scene loads to switch it off.
+- **This machine only.** The game connects to the CLI on `127.0.0.1` and the
+  CLI must prove it holds a secret that changes on every launch, by the same
+  challenge and answer as the pause hook, before the game sends a frame or
+  takes an input. Nothing is sent to Ravensight and no file is written.
+- **Frames.** Each frame is read at the end of a rendered frame, UI included
+  (`ScreenCapture`), scaled down to at most 1,920 pixels on its long edge
+  (`RavensightPlaytestFrames.MaxFrameEdge`) and sent as a PNG of at most
+  32 MB. The CLI needs no Screen Recording permission for it.
+- **Input, with the Input System.** When the project has the Input System
+  package and its Active Input Handling is Input System or Both, the SDK's
+  `RealitySE.Ravensight.Playtest.InputSystem` assembly adds a virtual mouse,
+  keyboard, gamepad and touch screen (`InputSystem.AddDevice`) and feeds them
+  with `InputSystem.QueueStateEvent`: clicks, held clicks and drags at a pixel
+  of the frame, mouse look (a move by an amount, as a locked cursor reads
+  it), the wheel, held keys and chords, typed text, the gamepad's buttons,
+  sticks and triggers (standard layout; the Input System has no Home button),
+  and up to ten fingers. Your actions, `Mouse.current`, `Keyboard.current` and
+  the UI input module read them as any other device, and your own mouse is
+  never moved. The devices are removed when the playtest ends. Typed text
+  reaches `Keyboard.onTextInput`; a uGUI or TextMesh Pro input field reads
+  the operating system's text instead, so the CLI types through macOS when
+  it is allowed to.
+- **Input, with the old Input Manager.** `UnityEngine.Input` reads only what
+  the operating system delivers and has no way to take injected input, so a
+  game whose Active Input Handling is Input Manager (Old) gets frames from the
+  SDK and its input from the CLI through macOS (Accessibility permission for
+  the terminal, and the game window in front for a click). The hello tells the
+  CLI which systems are on: `input_new`, `input_legacy` or both. With Both, the
+  CLI sends the mouse and keyboard through macOS, which both systems read, and
+  mouse look, the wheel, the gamepad and touch through the virtual devices,
+  which only the Input System reads.
+- **In the background.** While the link runs, `Application.runInBackground`
+  is on and the Input System keeps its devices on when the window loses focus
+  (`BackgroundBehavior.IgnoreFocus`), so the game plays beside the terminal.
+  Your settings come back when the link ends.
+- **Aiming.** The playtester can turn the view onto a tagged thing: the tag of
+  any active object, other than Untagged, EditorOnly, MainCamera and Player, is
+  a name it can aim at (letters, digits, `_`, `.` and `-`, at most 32). Set
+  `RavensightPlaytestFrames.Targets` to name things another way.
+
 ## Running the tests
 
 The `Runtime/Core` tests drive `RavensightClient` with a fake transport, a fake
@@ -1017,6 +1069,7 @@ On .NET, with the .NET 8 SDK and no Unity:
 ```bash
 Tools/test.sh                 # dotnet test "Tests~/Core"
 Tools/compile-check.sh        # compiles Runtime/Core as C# 7.3 for netstandard2.0
+Tools/unity-compile-check.sh  # every Runtime assembly against an installed Editor and its Input System package
 ```
 
 `Tests~/Core` holds only the .NET project file; the trailing `~` keeps Unity
