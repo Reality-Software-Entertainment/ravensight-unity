@@ -224,6 +224,17 @@ namespace RealitySE.Tests
                 return line;
             }
 
+            /// <summary>The runner's steps 2 and 4: answer the hello and check the game's proof.</summary>
+            public void Prove(Dictionary<string, object> hello)
+            {
+                string gc = (string)RavensightJson.AsObject(hello["params"])["game_challenge"];
+                string rc = RavensightPlaytestControl.NewChallenge();
+                Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocol\":1,\"runner_proof\":\"" + RavensightPlaytestControl.Proof(Nonce, "runner", gc) + "\",\"runner_challenge\":\"" + rc + "\"}}");
+                Dictionary<string, object> step3 = Read();
+                Assert.True(step3 != null && "hello_proof".Equals(step3["method"]), "the game sends its proof");
+                Assert.True(RavensightPlaytestControl.SameHex(RavensightJson.AsObject(step3["params"])["game_proof"], RavensightPlaytestControl.Proof(Nonce, "game", rc)), "the game proves the nonce");
+            }
+
             public void Write(string json)
             {
                 Peer.Send(Encoding.UTF8.GetBytes(json + "\n"));
@@ -250,9 +261,12 @@ namespace RealitySE.Tests
                 Dictionary<string, object> hello = r.Read();
                 Assert.Equal("hello", hello["method"]);
                 Dictionary<string, object> p = RavensightJson.AsObject(hello["params"]);
-                Assert.Equal(Nonce, p["nonce"]);
+                Assert.False(p.ContainsKey("nonce"));
+                Assert.False(RavensightJson.Write(hello).Contains(Nonce), "the hello never carries the nonce");
+                Assert.True(RavensightPlaytestControl.IsHex64(p["game_challenge"]));
                 Assert.Equal("run_live", p["run_id"]);
-                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":true,\"protocol\":1}}");
+                r.Prove(hello);
+                Assert.True(r.Channel.Authenticated);
                 r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}");
                 Dictionary<string, object> a1 = r.Read();
                 Assert.True(Result(a1)["paused"] is bool && (bool)Result(a1)["paused"]);
@@ -283,20 +297,68 @@ namespace RealitySE.Tests
             }
         }
 
-        [Theory]
-        [InlineData("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":false}}")]
-        [InlineData("[1,2]")]
-        [InlineData("{not json")]
-        [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}")]
-        public void AWrongFirstAnswerClosesWithoutPausing(string first)
+        [Fact]
+        public void HandshakeProofVectors()
+        {
+            Dictionary<string, object> hs = RavensightJson.AsObject(Vectors()["handshake"]);
+            foreach (object o in RavensightJson.GetArray(hs, "proofs"))
+            {
+                Dictionary<string, object> v = RavensightJson.AsObject(o);
+                Assert.Equal((string)v["proof"], RavensightPlaytestControl.Proof((string)v["nonce"], (string)v["label"], (string)v["challenge"]));
+            }
+            Dictionary<string, object> g = RavensightJson.AsObject(hs["game"]);
+            Dictionary<string, object> accept = RavensightJson.AsObject(g["accept"]);
+            Assert.Equal((string)accept["game_proof"], RavensightPlaytestControl.VerifyRunnerAnswer(accept["answer"], (string)g["nonce"], (string)g["game_challenge"]));
+            foreach (object o in RavensightJson.GetArray(g, "rejects"))
+            {
+                Dictionary<string, object> v = RavensightJson.AsObject(o);
+                Assert.True(RavensightPlaytestControl.VerifyRunnerAnswer(RavensightJson.Parse((string)v["line"]), (string)g["nonce"], (string)g["game_challenge"]) == null, "refused: " + v["name"]);
+            }
+            Assert.False(RavensightPlaytestControl.SameHex(new string('\u00e9', 64), new string('a', 64)));
+            Assert.False(RavensightPlaytestControl.SameHex(new string('A', 64), new string('A', 64)));
+            Assert.NotEqual(RavensightPlaytestControl.NewChallenge(), RavensightPlaytestControl.NewChallenge());
+        }
+
+        /// <summary>Every refused step 2 answer from the vectors, live, followed by a pause: the game closes and never pauses.</summary>
+        [Fact]
+        public void EveryRefusedAnswerClosesLiveAndNothingIsObeyed()
+        {
+            Dictionary<string, object> g = RavensightJson.AsObject(RavensightJson.AsObject(Vectors()["handshake"])["game"]);
+            List<string> lines = new List<string>();
+            foreach (object o in RavensightJson.GetArray(g, "rejects")) lines.Add((string)RavensightJson.AsObject(o)["line"]);
+            lines.Add("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":true,\"protocol\":1}}");
+            foreach (string line in lines)
+            {
+                using (Runner r = new Runner())
+                {
+                    r.Read();
+                    r.Write(line);
+                    r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}");
+                    r.Run(() => r.Channel.Closed, 2000);
+                    Assert.True(r.Channel.Closed, line);
+                    Assert.False(r.Channel.Authenticated, line);
+                    Assert.Equal(1.0, r.EngineScale);
+                }
+            }
+        }
+
+        [Fact]
+        public void AReplayedChallengeOrARunnerWithoutTheNonceIsRefusedLive()
         {
             using (Runner r = new Runner())
             {
-                r.Read();
-                r.Write(first);
+                string gc = (string)RavensightJson.AsObject(r.Read()["params"])["game_challenge"];
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocol\":1,\"runner_proof\":\"" + RavensightPlaytestControl.Proof(Nonce, "runner", gc) + "\",\"runner_challenge\":\"" + gc + "\"}}");
                 r.Run(() => r.Channel.Closed, 2000);
                 Assert.True(r.Channel.Closed);
                 Assert.False(r.Channel.Authenticated);
+            }
+            using (Runner r = new Runner())
+            {
+                string gc = (string)RavensightJson.AsObject(r.Read()["params"])["game_challenge"];
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocol\":1,\"runner_proof\":\"" + RavensightPlaytestControl.Proof(new string('f', 64), "runner", gc) + "\",\"runner_challenge\":\"" + RavensightPlaytestControl.NewChallenge() + "\"}}");
+                r.Run(() => r.Channel.Closed, 2000);
+                Assert.True(r.Channel.Closed);
                 Assert.Equal(1.0, r.EngineScale);
             }
         }
@@ -306,8 +368,7 @@ namespace RealitySE.Tests
         {
             using (Runner r = new Runner())
             {
-                r.Read();
-                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":true}}");
+                r.Prove(r.Read());
                 r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}");
                 r.Read();
                 Assert.Equal(0.0, r.EngineScale);

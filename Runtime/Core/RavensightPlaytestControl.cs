@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -45,6 +46,85 @@ namespace RealitySE
             port = p;
             nonce = m.Groups[2].Value;
             return true;
+        }
+
+        /// <summary>True for exactly 64 lower case hex characters (a nonce, challenge or proof).</summary>
+        public static bool IsHex64(object value)
+        {
+            string s = value as string;
+            if (s == null || s.Length != 64) return false;
+            for (int i = 0; i < 64; i++)
+            {
+                char c = s[i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// proof(label, challenge): HMAC-SHA256 keyed with the nonce's 32 bytes
+        /// over "label|challenge", as lower case hex.
+        /// </summary>
+        public static string Proof(string nonceHex, string label, string challenge)
+        {
+            byte[] key = new byte[nonceHex.Length / 2];
+            for (int i = 0; i < key.Length; i++) key[i] = Convert.ToByte(nonceHex.Substring(i * 2, 2), 16);
+            using (HMACSHA256 hmac = new HMACSHA256(key))
+            {
+                return Hex(hmac.ComputeHash(Encoding.UTF8.GetBytes(label + "|" + challenge)));
+            }
+        }
+
+        /// <summary>Constant time comparison of two well formed hex strings.</summary>
+        public static bool SameHex(object a, object b)
+        {
+            if (!IsHex64(a) || !IsHex64(b)) return false;
+            byte[] left = Encoding.ASCII.GetBytes((string)a);
+            byte[] right = Encoding.ASCII.GetBytes((string)b);
+            if (left.Length != right.Length) return false;
+            int diff = 0;
+            for (int i = 0; i < left.Length; i++) diff |= left[i] ^ right[i];
+            return diff == 0;
+        }
+
+        /// <summary>32 bytes from a cryptographic generator, as hex.</summary>
+        public static string NewChallenge()
+        {
+            byte[] bytes = new byte[32];
+            using (RandomNumberGenerator rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            return Hex(bytes);
+        }
+
+        private static string Hex(byte[] bytes)
+        {
+            StringBuilder sb = new StringBuilder(bytes.Length * 2);
+            foreach (byte b in bytes) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Step 3 of the handshake: the game's check of the runner's answer to
+        /// its hello. Returns the game_proof to send, or null to close and resume.
+        /// </summary>
+        public static string VerifyRunnerAnswer(object message, string nonceHex, string gameChallenge)
+        {
+            Dictionary<string, object> m = message as Dictionary<string, object>;
+            if (m == null) return null;
+            object jsonrpc, id, result;
+            m.TryGetValue("jsonrpc", out jsonrpc);
+            m.TryGetValue("id", out id);
+            m.TryGetValue("result", out result);
+            if (!"2.0".Equals(jsonrpc) || m.ContainsKey("method") || RavensightTimeCore.IntOrNull(id) != 0) return null;
+            Dictionary<string, object> r = result as Dictionary<string, object>;
+            if (r == null) return null;
+            object protocol, runnerProof, runnerChallenge;
+            r.TryGetValue("protocol", out protocol);
+            r.TryGetValue("runner_proof", out runnerProof);
+            r.TryGetValue("runner_challenge", out runnerChallenge);
+            if (RavensightTimeCore.IntOrNull(protocol) != Protocol) return null;
+            if (!SameHex(runnerProof, Proof(nonceHex, "runner", gameChallenge))) return null;
+            if (!IsHex64(runnerChallenge) || (string)runnerChallenge == gameChallenge) return null;
+            return Proof(nonceHex, "game", (string)runnerChallenge);
         }
 
         /// <summary>Whether the channel may start (contract section 1).</summary>
@@ -301,7 +381,7 @@ namespace RealitySE
 
     /// <summary>
     /// The game's end of the channel: connects to the runner on 127.0.0.1,
-    /// says hello, then answers requests from a <see cref="RavensightTimeCore"/>.
+    /// runs the mutual handshake, then answers requests from a <see cref="RavensightTimeCore"/>.
     /// Call <see cref="Tick"/> once a frame on the main thread; it never blocks
     /// on the runner.
     /// </summary>
@@ -318,6 +398,8 @@ namespace RealitySE
         private double _nextAttemptMs;
         private double _realNow;
         private bool _helloSent;
+        // Fresh for this connection; the nonce itself is never sent.
+        private readonly string _gameChallenge = RavensightPlaytestControl.NewChallenge();
 
         public RavensightPlaytestChannel(int port, string nonce, RavensightTimeCore core, Func<Dictionary<string, object>> hello)
         {
@@ -336,7 +418,7 @@ namespace RealitySE
         {
             return new Dictionary<string, object>
             {
-                { "protocol", RavensightPlaytestControl.Protocol }, { "nonce", _nonce }, { "run_id", runId },
+                { "protocol", RavensightPlaytestControl.Protocol }, { "game_challenge", _gameChallenge }, { "run_id", runId },
                 { "capabilities", new List<object> { "pause", "resume", "time_scale", "advance", "state" } },
                 { "clock_ms", Core.ClockMs }, { "frame", Core.Frames }
             };
@@ -421,20 +503,17 @@ namespace RealitySE
                 if (message == null) { Close(); return false; }
                 if (!Authenticated)
                 {
-                    object id;
-                    object result;
-                    message.TryGetValue("id", out id);
-                    message.TryGetValue("result", out result);
-                    Dictionary<string, object> ok = result as Dictionary<string, object>;
-                    object okValue = null;
-                    if (ok != null) ok.TryGetValue("ok", out okValue);
-                    if (RavensightTimeCore.IntOrNull(id) == 0 && okValue is bool && (bool)okValue)
+                    // Step 3: the runner must prove the nonce before anything is obeyed.
+                    string gameProof = RavensightPlaytestControl.VerifyRunnerAnswer(message, _nonce, _gameChallenge);
+                    if (gameProof == null) { Close(); return false; }
+                    Send(new Dictionary<string, object>
                     {
-                        Authenticated = true;
-                        continue;
-                    }
-                    Close();
-                    return false;
+                        { "jsonrpc", "2.0" }, { "method", "hello_proof" },
+                        { "params", new Dictionary<string, object> { { "game_proof", gameProof } } }
+                    });
+                    if (Closed) return false;
+                    Authenticated = true;
+                    continue;
                 }
                 _queue.Enqueue(message);
             }
