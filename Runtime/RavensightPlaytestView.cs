@@ -16,7 +16,8 @@ namespace RealitySE
     ///
     /// By default it reads <c>Camera.main</c> and the object tagged
     /// <c>Player</c> (its <c>CharacterController</c>, else its
-    /// <c>Rigidbody</c>). A game with another camera rig or player sets
+    /// <c>Rigidbody</c>, whose wall contacts a small
+    /// <see cref="RavensightPlaytestContact"/> records). A game with another camera rig or player sets
     /// <see cref="Provider"/>; a game that wants none sets <see cref="Enabled"/>
     /// false. Both before the first scene loads.
     /// </summary>
@@ -41,22 +42,39 @@ namespace RealitySE
         private static bool _boundsRead;
         private static RavensightBounds3d _bounds;
         private static bool _listening;
-        // A wall blocked the player's controller since the runner last read the view.
+        // A wall blocked the player (its controller's side flags, or a Rigidbody's contacts) since the runner last read the view.
         private static bool _wallSinceRead;
         private static GameObject _sampled;
 
         /// <summary>
-        /// Each frame while the hook runs: whether the player's controller was
-        /// blocked by a wall. Kept until the next read, because the flags only
-        /// describe the latest move and the runner reads after the input ends.
+        /// Each frame while the hook runs: whether a wall blocked the player.
+        /// A <c>CharacterController</c> says so in its side flags, which only
+        /// describe the latest move; a <c>Rigidbody</c> player gets a
+        /// <see cref="RavensightPlaytestContact"/> that reports its collision
+        /// contacts. Either is kept until the next read, because the runner
+        /// reads after the input ends.
         /// </summary>
         internal static void Sample()
         {
-            if (!Enabled || Provider != null || _wallSinceRead) return;
+            if (!Enabled || Provider != null) return;
             if (_sampled == null) _sampled = FindPlayer();
             if (_sampled == null) return;
             CharacterController cc = _sampled.GetComponent<CharacterController>();
-            if (cc != null && (cc.collisionFlags & CollisionFlags.Sides) != 0) _wallSinceRead = true;
+            if (cc != null)
+            {
+                if ((cc.collisionFlags & CollisionFlags.Sides) != 0) _wallSinceRead = true;
+                return;
+            }
+            if (_sampled.GetComponent<Rigidbody>() != null && _sampled.GetComponent<RavensightPlaytestContact>() == null)
+            {
+                _sampled.AddComponent<RavensightPlaytestContact>();
+            }
+        }
+
+        /// <summary>A wall contact on <paramref name="body"/>, kept until the next read when it is the tracked player.</summary>
+        internal static void NoteWall(GameObject body)
+        {
+            if (Enabled && Provider == null && body != null && body == _sampled) _wallSinceRead = true;
         }
 
         /// <summary>The view the hook answers: the game's provider, else the engine read.</summary>
@@ -99,7 +117,7 @@ namespace RealitySE
                 break;
             }
             if (player != null) view.Player = Body(player);
-            view.World = WorldBounds();
+            view.World = WorldBounds(player);
             return view;
         }
 
@@ -147,8 +165,14 @@ namespace RealitySE
             return false;
         }
 
-        /// <summary>The bounds of the static, solid, non trigger colliders of the loaded scenes, read once per scene load.</summary>
-        private static RavensightBounds3d WorldBounds()
+        /// <summary>
+        /// The bounds of the level's solid, non trigger colliders in the loaded
+        /// scenes, read once per scene load: static colliders, and colliders on
+        /// a kinematic <c>Rigidbody</c> or one with every position and rotation
+        /// frozen, so a level built from rigidbodies has bounds too. Not the
+        /// player or anything under it, and nothing a simulated body moves.
+        /// </summary>
+        private static RavensightBounds3d WorldBounds(GameObject player)
         {
             if (!_listening)
             {
@@ -170,7 +194,10 @@ namespace RealitySE
             foreach (Collider c in all)
             {
                 if (++seen > MaxWorldColliders) break;
-                if (c == null || !c.enabled || c.isTrigger || c is CharacterController || c.attachedRigidbody != null || !c.gameObject.activeInHierarchy) continue;
+                if (c == null || !c.enabled || c.isTrigger || c is CharacterController || !c.gameObject.activeInHierarchy) continue;
+                if (player != null && c.transform.IsChildOf(player.transform)) continue;
+                Rigidbody rb = c.attachedRigidbody;
+                if (rb != null && !rb.isKinematic && (rb.constraints & RigidbodyConstraints.FreezeAll) != RigidbodyConstraints.FreezeAll) continue;
                 if (!any) { box = c.bounds; any = true; }
                 else box.Encapsulate(c.bounds);
             }

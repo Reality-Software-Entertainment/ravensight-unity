@@ -72,6 +72,19 @@ namespace RealitySE
             return caps;
         }
 
+        /// <summary>
+        /// Whether a contact blocks sideways movement: its normal is within 45
+        /// degrees of level (contract section 9, <c>player.against_wall</c>), so
+        /// a floor or a ceiling is not a wall. Y is up. A zero or non finite
+        /// normal is not a wall.
+        /// </summary>
+        public static bool IsWallNormal(double x, double y, double z)
+        {
+            double length = Math.Sqrt(x * x + y * y + z * z);
+            if (double.IsNaN(length) || double.IsInfinity(length) || length < MinDirection) return false;
+            return Math.Abs(y) / length <= Math.Sqrt(0.5) + 1e-9;
+        }
+
         /// <summary>Rounded to 3 decimals, half away from zero, never -0.</summary>
         public static double Round3(double value)
         {

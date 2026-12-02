@@ -194,5 +194,20 @@ namespace RealitySE.Tests
             Assert.True(System.Text.Encoding.UTF8.GetByteCount(RavensightJson.Write(wire)) <= RavensightView3dWire.MaxBytes);
             Assert.Equal("😀x", RavensightView3dWire.CleanName("😀\u0001x"));
         }
+
+        [Fact]
+        public void AWallIsAContactWithinFortyFiveDegreesOfLevel()
+        {
+            // A Rigidbody player's collision contacts (RavensightPlaytestContact).
+            Assert.True(RavensightView3dWire.IsWallNormal(1, 0, 0));
+            Assert.True(RavensightView3dWire.IsWallNormal(0, 0, -2));
+            Assert.True(RavensightView3dWire.IsWallNormal(0.7071068, 0.7071068, 0), "exactly 45 degrees is a wall");
+            Assert.True(RavensightView3dWire.IsWallNormal(0.8, -0.6, 0), "an overhang");
+            Assert.False(RavensightView3dWire.IsWallNormal(0, 1, 0), "the floor");
+            Assert.False(RavensightView3dWire.IsWallNormal(0, -1, 0), "a ceiling");
+            Assert.False(RavensightView3dWire.IsWallNormal(0.5, 0.866, 0), "a 30 degree slope is ground");
+            Assert.False(RavensightView3dWire.IsWallNormal(0, 0, 0));
+            Assert.False(RavensightView3dWire.IsWallNormal(double.NaN, 0, 1));
+        }
     }
 }

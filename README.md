@@ -974,10 +974,15 @@ out of the world, a camera inside a wall or upside down, and moves that get
 nowhere, with no model call. Only the runner that launched the game reads it;
 nothing is sent to Ravensight. By default it reads `Camera.main`, the object
 tagged `Player` (its `CharacterController`, else its `Rigidbody`) and the
-bounds of the static colliders in the loaded scenes. Another camera rig or
-player? Answer it yourself, in metres with Y up:
+bounds of the level's static colliders in the loaded scenes, including those
+on kinematic or fully frozen rigidbodies. For a `Rigidbody` player the SDK adds
+a small `RavensightPlaytestContact` component while the playtest runs, which
+notes a wall from its collision contacts so a player stuck against one is
+found. Another camera rig or player? Answer it yourself, in metres with Y up:
 
 ```csharp
+static double[] V(Vector3 v) => new double[] { v.x, v.y, v.z };
+
 [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
 static void MyView()
 {
