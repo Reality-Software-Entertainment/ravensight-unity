@@ -926,6 +926,41 @@ Tests~/Core/                      the .NET project for the same Core suite
 `using UnityEngine` in the protocol layer is a compile error rather than a
 surprise. That is what makes the logic testable without the Editor.
 
+### Pausing for a playtest
+
+A native game keeps running while the playtester decides what to do next.
+The SDK lets the playtest runner freeze your game's clock while the
+playtester thinks, let it run for a moment after each input, and slow it
+down (`RavensightPlaytestTime`, which installs itself).
+
+- **Only in a playtest.** It starts only when the runner launched a Windows,
+  macOS or Linux player with `RAVENSIGHT_PLAYTEST_CONTROL`,
+  `RAVENSIGHT_PLAYTEST_TOKEN` and `RAVENSIGHT_PLAYTEST_RUN_ID` set. A
+  player's build never has them, so it never opens a connection and never
+  pauses. Never in the Editor, web or mobile builds. Set
+  `RavensightPlaytestTime.Enabled = false` before the first scene loads to
+  switch it off anyway.
+- **This machine only.** The game connects to the runner on `127.0.0.1` and
+  proves a secret that changes on every launch. Nothing is sent to
+  Ravensight and nothing is charged.
+- **A pause always ends.** After 30 seconds without word from the runner the
+  game resumes by itself, and it resumes at once if the runner goes away.
+  The runner can never set a scale above 1.
+- **How it pauses.** `Time.timeScale = 0` and `AudioListener.pause = true`;
+  slow motion sets `Time.timeScale` and scales `Time.fixedDeltaTime` with it.
+  Your own values come back when the runner lets go. Anything on unscaled
+  time keeps moving, and the report says so. A game with its own clock can
+  take over:
+
+```csharp
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void UseMyClock()
+{
+    RavensightPlaytestTime.OnPlaytestTimeScale = scale => { MyClock.Speed = scale; return true; }; // 0 means paused
+    RavensightPlaytestTime.UnscaledTimeStops = true; // nothing on unscaled time moves while paused
+}
+```
+
 ## Running the tests
 
 The `Runtime/Core` tests drive `RavensightClient` with a fake transport, a fake

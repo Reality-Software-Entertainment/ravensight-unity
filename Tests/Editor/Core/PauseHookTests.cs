@@ -1,0 +1,339 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Xunit;
+
+namespace RealitySE.Tests
+{
+    /// <summary>
+    /// The playtest pause hook. pause-hook-vectors.json is copied unchanged from
+    /// the platform repo's docs/playtest/pause-hook-vectors.json.
+    /// </summary>
+    public class PauseHookTests
+    {
+        private const string Nonce = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+        private static Dictionary<string, object> Vectors()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ThisFile()), "pause-hook-vectors.json");
+            return RavensightJson.AsObject(RavensightJson.Parse(System.IO.File.ReadAllText(path)));
+        }
+
+        private static string ThisFile([System.Runtime.CompilerServices.CallerFilePath] string path = "")
+        {
+            return path;
+        }
+
+        private static bool Same(object a, object b)
+        {
+            if (IsNumber(a) && IsNumber(b)) return Math.Abs(Convert.ToDouble(a) - Convert.ToDouble(b)) < 0.001;
+            return Equals(a, b);
+        }
+
+        private static bool IsNumber(object v)
+        {
+            return v is double || v is int || v is long;
+        }
+
+        private static void Subset(Dictionary<string, object> actual, Dictionary<string, object> expected, string label)
+        {
+            foreach (KeyValuePair<string, object> kv in expected)
+            {
+                Assert.True(actual.ContainsKey(kv.Key) && Same(actual[kv.Key], kv.Value),
+                    label + ": " + kv.Key + " is " + (actual.ContainsKey(kv.Key) ? actual[kv.Key] : "missing") + ", want " + kv.Value);
+            }
+        }
+
+        [Fact]
+        public void ControlStringVectors()
+        {
+            foreach (object o in RavensightJson.GetArray(Vectors(), "control_strings"))
+            {
+                Dictionary<string, object> v = RavensightJson.AsObject(o);
+                int port;
+                string nonce;
+                bool ok = RavensightPlaytestControl.TryParse((string)v["value"], out port, out nonce);
+                Assert.True(ok == (bool)v["valid"], "control string " + v["value"]);
+                if (ok)
+                {
+                    Assert.Equal(Convert.ToInt32(v["port"]), port);
+                    Assert.Equal((string)v["nonce"], nonce);
+                }
+            }
+        }
+
+        [Fact]
+        public void ActivationVectors()
+        {
+            foreach (object o in RavensightJson.GetArray(Vectors(), "activation"))
+            {
+                Dictionary<string, object> v = RavensightJson.AsObject(o);
+                Dictionary<string, object> env = RavensightJson.AsObject(v["env"]);
+                Func<string, string> read = name => env.ContainsKey(name) ? (string)env[name] : null;
+                Assert.True(RavensightPlaytestControl.ShouldActivate(read, (string)v["platform"], (bool)v["switched_off"]) == (bool)v["active"], (string)v["name"]);
+            }
+        }
+
+        [Fact]
+        public void RequestVectors()
+        {
+            foreach (object o in RavensightJson.GetArray(Vectors(), "requests"))
+            {
+                Dictionary<string, object> v = RavensightJson.AsObject(o);
+                string name = (string)v["name"];
+                RavensightTimeCore core = new RavensightTimeCore();
+                if ((string)v["start"] == "paused") core.Handle(RavensightJson.Parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}"));
+                Dictionary<string, object> answer = core.Handle(v["request"]);
+                Dictionary<string, object> expect = RavensightJson.AsObject(v["expect"]);
+                if (expect.ContainsKey("error"))
+                {
+                    Assert.True(answer.ContainsKey("error"), name);
+                    Assert.True(Same(RavensightJson.AsObject(answer["error"])["code"], expect["error"]), name + " code");
+                    Subset(core.State(), RavensightJson.AsObject(expect["after"]), name);
+                }
+                else
+                {
+                    Assert.True(answer.ContainsKey("result"), name);
+                    Subset((Dictionary<string, object>)answer["result"], RavensightJson.AsObject(expect["result"]), name);
+                }
+            }
+        }
+
+        [Fact]
+        public void SessionVectors()
+        {
+            foreach (object o in RavensightJson.GetArray(Vectors(), "sessions"))
+            {
+                Dictionary<string, object> session = RavensightJson.AsObject(o);
+                RavensightTimeCore core = new RavensightTimeCore();
+                List<Dictionary<string, object>> held = new List<Dictionary<string, object>>();
+                foreach (object s in RavensightJson.GetArray(session, "steps"))
+                {
+                    Dictionary<string, object> step = RavensightJson.AsObject(s);
+                    string label = session["name"] + ": " + RavensightJson.Write(step);
+                    if (step.ContainsKey("frame"))
+                    {
+                        Dictionary<string, object> f = RavensightJson.AsObject(step["frame"]);
+                        core.Frame((double)f["real_ms"], f.ContainsKey("scaled_ms") ? (double?)(double)f["scaled_ms"] : null);
+                        held.AddRange(core.Take());
+                    }
+                    else if (step.ContainsKey("request"))
+                    {
+                        Dictionary<string, object> answer = core.Handle(step["request"]);
+                        if (step["expect"] is string) Assert.True(answer == null, label);
+                        else
+                        {
+                            Assert.True(answer != null && answer.ContainsKey("result"), label);
+                            Subset((Dictionary<string, object>)answer["result"], RavensightJson.AsObject(RavensightJson.AsObject(step["expect"])["result"]), label);
+                        }
+                    }
+                    else if (step.ContainsKey("expect_state")) Subset(core.State(), RavensightJson.AsObject(step["expect_state"]), label);
+                    else if (step.ContainsKey("expect_no_answer")) Assert.True(held.Count == 0, label);
+                    else if (step.ContainsKey("expect_answer"))
+                    {
+                        Dictionary<string, object> want = RavensightJson.AsObject(step["expect_answer"]);
+                        Dictionary<string, object> found = held.Find(m => m.ContainsKey("id") && Same(m["id"], want["id"]));
+                        Assert.True(found != null, label);
+                        Subset((Dictionary<string, object>)found["result"], RavensightJson.AsObject(want["result"]), label);
+                        held.Remove(found);
+                    }
+                    else if (step.ContainsKey("expect_notification"))
+                    {
+                        Dictionary<string, object> want = RavensightJson.AsObject(step["expect_notification"]);
+                        Dictionary<string, object> note = held.Find(m => m.ContainsKey("method") && (string)m["method"] == (string)want["method"]);
+                        Assert.True(note != null, label);
+                        Subset((Dictionary<string, object>)note["params"], RavensightJson.AsObject(want["params"]), label);
+                        held.Remove(note);
+                    }
+                    else if (step.ContainsKey("disconnect")) core.DisconnectRunner();
+                    else if (step.ContainsKey("expect_engine_scale")) Assert.True(Same(core.EngineScale, step["expect_engine_scale"]), label);
+                    else Assert.True(false, "unknown step " + label);
+                }
+            }
+        }
+
+        [Fact]
+        public void ARefusingHandlerAnswersMinus32000AndChangesNothing()
+        {
+            RavensightTimeCore core = new RavensightTimeCore(1.0, s => false);
+            Dictionary<string, object> answer = core.Handle(RavensightJson.Parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}"));
+            Assert.Equal(-32000, Convert.ToInt32(((Dictionary<string, object>)answer["error"])["code"]));
+            Assert.False(core.Paused);
+            RavensightTimeCore throwing = new RavensightTimeCore(1.0, s => { throw new InvalidOperationException(); });
+            Assert.True(throwing.Handle(RavensightJson.Parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}")).ContainsKey("error"));
+        }
+
+        // --- Live loopback session: this test plays the runner ---------------------
+
+        private sealed class Runner : IDisposable
+        {
+            public readonly TcpListener Listener = new TcpListener(IPAddress.Loopback, 0);
+            public Socket Peer;
+            private readonly List<byte> _buf = new List<byte>();
+            public double EngineScale = 1.0;
+            public RavensightPlaytestChannel Channel;
+
+            public Runner()
+            {
+                Listener.Start();
+                int port = ((IPEndPoint)Listener.LocalEndpoint).Port;
+                RavensightTimeCore core = new RavensightTimeCore(1.0, s => { EngineScale = s; return true; });
+                RavensightPlaytestChannel channel = null;
+                channel = new RavensightPlaytestChannel(port, Nonce, core, () =>
+                {
+                    Dictionary<string, object> p = channel.HelloParams("run_live");
+                    p["sdk"] = "unity";
+                    p["pause_mode"] = "engine";
+                    p["unscaled_time"] = "keeps_running";
+                    return new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", 0 }, { "method", "hello" }, { "params", p } };
+                });
+                Channel = channel;
+            }
+
+            /// <summary>Ticks the game at 5 ms frames (scaled by its engine scale) until done or 3 s.</summary>
+            public void Run(Func<bool> done, int maxMs = 3000)
+            {
+                DateTime until = DateTime.UtcNow.AddMilliseconds(maxMs);
+                while (!done() && DateTime.UtcNow < until)
+                {
+                    Channel.Tick(5, 5 * EngineScale);
+                    if (Peer == null && Listener.Pending()) Peer = Listener.AcceptSocket();
+                    System.Threading.Thread.Sleep(1);
+                }
+            }
+
+            public Dictionary<string, object> Read()
+            {
+                Dictionary<string, object> line = null;
+                Run(() =>
+                {
+                    if (Peer != null && Peer.Available > 0)
+                    {
+                        byte[] chunk = new byte[Peer.Available];
+                        int n = Peer.Receive(chunk);
+                        for (int i = 0; i < n; i++) _buf.Add(chunk[i]);
+                    }
+                    int end = _buf.IndexOf((byte)10);
+                    if (end == -1) return false;
+                    line = RavensightJson.AsObject(RavensightJson.Parse(Encoding.UTF8.GetString(_buf.GetRange(0, end).ToArray())));
+                    _buf.RemoveRange(0, end + 1);
+                    return true;
+                });
+                return line;
+            }
+
+            public void Write(string json)
+            {
+                Peer.Send(Encoding.UTF8.GetBytes(json + "\n"));
+            }
+
+            public void Dispose()
+            {
+                Channel.Dispose();
+                if (Peer != null) Peer.Dispose();
+                Listener.Stop();
+            }
+        }
+
+        private static Dictionary<string, object> Result(Dictionary<string, object> m)
+        {
+            return (Dictionary<string, object>)m["result"];
+        }
+
+        [Fact]
+        public void LiveSessionPausesAdvancesSlowsAndResumesWhenTheRunnerGoes()
+        {
+            using (Runner r = new Runner())
+            {
+                Dictionary<string, object> hello = r.Read();
+                Assert.Equal("hello", hello["method"]);
+                Dictionary<string, object> p = RavensightJson.AsObject(hello["params"]);
+                Assert.Equal(Nonce, p["nonce"]);
+                Assert.Equal("run_live", p["run_id"]);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":true,\"protocol\":1}}");
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}");
+                Dictionary<string, object> a1 = r.Read();
+                Assert.True(Result(a1)["paused"] is bool && (bool)Result(a1)["paused"]);
+                Assert.Equal(0.0, r.EngineScale);
+                double frozen = Convert.ToDouble(Result(a1)["clock_ms"]);
+                r.Run(() => false, 100);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"state\"}");
+                Assert.True(Math.Abs(frozen - Convert.ToDouble(Result(r.Read())["clock_ms"])) < 0.001, "the clock stood still");
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"advance\",\"params\":{\"ms\":100}}");
+                Dictionary<string, object> a3 = r.Read();
+                Assert.True(Convert.ToDouble(Result(a3)["advanced_ms"]) >= 100);
+                Assert.False(Result(a3).ContainsKey("cut_short"));
+                Assert.Equal(0.0, r.EngineScale);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"time_scale\",\"params\":{\"scale\":0.5}}");
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"resume\"}");
+                Assert.Equal(4.0, Convert.ToDouble(r.Read()["id"]));
+                Assert.Equal(5.0, Convert.ToDouble(r.Read()["id"]));
+                Assert.Equal(0.5, r.EngineScale);
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"pause\"}");
+                r.Read();
+                Assert.Equal(0.0, r.EngineScale);
+                r.Peer.Shutdown(SocketShutdown.Both);
+                r.Peer.Dispose();
+                r.Peer = null;
+                r.Run(() => r.Channel.Closed, 2000);
+                Assert.True(r.Channel.Closed);
+                Assert.Equal(1.0, r.EngineScale);
+            }
+        }
+
+        [Theory]
+        [InlineData("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":false}}")]
+        [InlineData("[1,2]")]
+        [InlineData("{not json")]
+        [InlineData("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}")]
+        public void AWrongFirstAnswerClosesWithoutPausing(string first)
+        {
+            using (Runner r = new Runner())
+            {
+                r.Read();
+                r.Write(first);
+                r.Run(() => r.Channel.Closed, 2000);
+                Assert.True(r.Channel.Closed);
+                Assert.False(r.Channel.Authenticated);
+                Assert.Equal(1.0, r.EngineScale);
+            }
+        }
+
+        [Fact]
+        public void InvalidUtf8AndGarbageAfterTheHandshakeCloseAndResume()
+        {
+            using (Runner r = new Runner())
+            {
+                r.Read();
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"ok\":true}}");
+                r.Write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"pause\"}");
+                r.Read();
+                Assert.Equal(0.0, r.EngineScale);
+                r.Peer.Send(new byte[] { 0xff, 0xfe, 0x7b, 10 });
+                r.Run(() => r.Channel.Closed, 2000);
+                Assert.True(r.Channel.Closed);
+                Assert.Equal(1.0, r.EngineScale);
+            }
+        }
+
+        [Fact]
+        public void NoRunnerListeningGivesUpAfterTheRetryBudget()
+        {
+            TcpListener l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            int port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            RavensightPlaytestChannel channel = new RavensightPlaytestChannel(port, Nonce, new RavensightTimeCore(), () => new Dictionary<string, object>());
+            DateTime until = DateTime.UtcNow.AddSeconds(15);
+            while (!channel.Closed && DateTime.UtcNow < until)
+            {
+                channel.Tick(50, 50);
+                System.Threading.Thread.Sleep(2);
+            }
+            Assert.True(channel.Closed);
+            Assert.False(channel.Authenticated);
+        }
+    }
+}
