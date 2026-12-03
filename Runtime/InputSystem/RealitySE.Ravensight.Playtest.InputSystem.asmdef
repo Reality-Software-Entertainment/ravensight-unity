@@ -1,0 +1,26 @@
+{
+  "name": "RealitySE.Ravensight.Playtest.InputSystem",
+  "rootNamespace": "RealitySE",
+  "references": [
+    "RealitySE.Ravensight",
+    "RealitySE.Ravensight.Core",
+    "Unity.InputSystem"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "RAVENSIGHT_INPUT_SYSTEM"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.0.0",
+      "define": "RAVENSIGHT_INPUT_SYSTEM"
+    }
+  ],
+  "noEngineReferences": false
+}
