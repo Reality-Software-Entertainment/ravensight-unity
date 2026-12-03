@@ -926,6 +926,138 @@ Tests~/Core/                      the .NET project for the same Core suite
 `using UnityEngine` in the protocol layer is a compile error rather than a
 surprise. That is what makes the logic testable without the Editor.
 
+### Pausing for a playtest
+
+A native game keeps running while the playtester decides what to do next.
+The SDK lets the playtest runner freeze your game's clock while the
+playtester thinks, let it run for a moment after each input, and slow it
+down (`RavensightPlaytestTime`, which installs itself).
+
+- **Only in a playtest.** It starts only when the runner launched a Windows,
+  macOS or Linux player with `RAVENSIGHT_PLAYTEST_CONTROL`,
+  `RAVENSIGHT_PLAYTEST_TOKEN` and `RAVENSIGHT_PLAYTEST_RUN_ID` set. A
+  player's build never has them, so it never opens a connection and never
+  pauses. Never in the Editor, web or mobile builds. Set
+  `RavensightPlaytestTime.Enabled = false` before the first scene loads to
+  switch it off anyway.
+- **This machine only.** The game connects to the runner on `127.0.0.1`.
+  Each side proves it holds a secret that changes on every launch by
+  answering the other's random challenge, and the secret itself is never
+  sent; the game obeys nothing until the runner has proved it. Nothing is
+  sent to Ravensight and nothing is charged.
+- **A pause always ends.** After 30 seconds without word from the runner the
+  game resumes by itself, and it resumes at once if the runner goes away.
+  Your `OnPlaytestTimeScale` (below) is asked once for the running scale; if
+  it returns `false` or throws, the SDK still leaves the paused state and
+  tells the runner, so only your own code can keep your game still. The
+  runner can never set a scale above 1.
+- **How it pauses.** `Time.timeScale = 0` and `AudioListener.pause = true`;
+  slow motion sets `Time.timeScale` and scales `Time.fixedDeltaTime` with it.
+  Your own values come back when the runner lets go. Anything on unscaled
+  time keeps moving, and the report says so. A game with its own clock can
+  take over:
+
+```csharp
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void UseMyClock()
+{
+    RavensightPlaytestTime.OnPlaytestTimeScale = scale => { MyClock.Speed = scale; return true; }; // 0 means paused
+    RavensightPlaytestTime.UnscaledTimeStops = true; // nothing on unscaled time moves while paused
+}
+```
+
+### 3D view for the playtest
+
+While the pause hook is connected, the runner can also read your game's 3D
+view (`RavensightPlaytestView`) to find a player stuck on geometry or fallen
+out of the world, a camera inside a wall or upside down, and moves that get
+nowhere, with no model call. Only the runner that launched the game reads it;
+nothing is sent to Ravensight. By default it reads `Camera.main`, the object
+tagged `Player` (its `CharacterController`, else its `Rigidbody`) and the
+bounds of the level's static colliders in the loaded scenes, including those
+on kinematic or fully frozen rigidbodies. For a `Rigidbody` player the SDK adds
+a small `RavensightPlaytestContact` component while the playtest runs, which
+notes a wall from its collision contacts so a player stuck against one is
+found. Another camera rig or player? Answer it yourself, in metres with Y up:
+
+```csharp
+static double[] V(Vector3 v) => new double[] { v.x, v.y, v.z };
+
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void MyView()
+{
+    RavensightPlaytestView.Provider = () => MyRig.Camera == null ? null : new RavensightView3d
+    {
+        Camera = new RavensightCamera3d { Position = V(MyRig.Camera.position), Forward = V(MyRig.Camera.forward), Up = V(MyRig.Camera.up) },
+        Player = new RavensightBody3d { Name = "Hero", Position = V(MyHero.position), Velocity = V(MyHero.Velocity), Grounded = MyHero.OnGround },
+    };
+    // RavensightPlaytestView.Enabled = false; // keep the pause hook, offer no view
+}
+```
+
+In a WebGL build the same view reaches a web playtest. When the playtest
+runner opens your page it marks it (`window.__RAVENSIGHT_PLAYTEST__`), and on
+that page only the SDK publishes `window.__ravensightView3d`, a function the
+runner calls to read the view, refreshed every frame, also while
+`Time.timeScale` is 0. It answers exactly what the pause hook would answer, or
+null when there is no view. `Provider` and `Enabled` work the same way. A
+player's page has no marker and gets nothing, and the view is never sent or
+logged. There is no pause hook on the web, so a Rigidbody player's
+`against_wall` describes the latest frame rather than everything since the
+last read.
+
+### Frames and input for a local playtest
+
+`ravensight-playtest run --driver unity_driver --native-build MyGame.app`
+plays a Mac player of your game on your own Mac. With this SDK in the build
+the CLI sees the game through its own rendered frames and plays it with the
+game's own input devices (`RavensightPlaytestFrames`, which installs itself):
+
+- **Only in a local playtest.** It starts only in a Windows, macOS or Linux
+  player launched by the CLI with `RAVENSIGHT_PLAYTEST_FRAMES` set. A
+  player's build never has it, so it never opens a connection. Never in the
+  Editor, web or mobile builds. Set `RavensightPlaytestFrames.Enabled = false`
+  before the first scene loads to switch it off.
+- **This machine only.** The game connects to the CLI on `127.0.0.1` and the
+  CLI must prove it holds a secret that changes on every launch, by the same
+  challenge and answer as the pause hook, before the game sends a frame or
+  takes an input. Nothing is sent to Ravensight and no file is written.
+- **Frames.** Each frame is read at the end of a rendered frame, UI included
+  (`ScreenCapture`), scaled down to at most 1,920 pixels on its long edge
+  (`RavensightPlaytestFrames.MaxFrameEdge`) and sent as a PNG of at most
+  32 MB. The CLI needs no Screen Recording permission for it.
+- **Input, with the Input System.** When the project has the Input System
+  package and its Active Input Handling is Input System or Both, the SDK's
+  `RealitySE.Ravensight.Playtest.InputSystem` assembly adds a virtual mouse,
+  keyboard, gamepad and touch screen (`InputSystem.AddDevice`) and feeds them
+  with `InputSystem.QueueStateEvent`: clicks, held clicks and drags at a pixel
+  of the frame, mouse look (a move by an amount, as a locked cursor reads
+  it), the wheel, held keys and chords, typed text, the gamepad's buttons,
+  sticks and triggers (standard layout; the Input System has no Home button),
+  and up to ten fingers. Your actions, `Mouse.current`, `Keyboard.current` and
+  the UI input module read them as any other device, and your own mouse is
+  never moved. The devices are removed when the playtest ends. Typed text
+  reaches `Keyboard.onTextInput`; a uGUI or TextMesh Pro input field reads
+  the operating system's text instead, so the CLI types through macOS when
+  it is allowed to.
+- **Input, with the old Input Manager.** `UnityEngine.Input` reads only what
+  the operating system delivers and has no way to take injected input, so a
+  game whose Active Input Handling is Input Manager (Old) gets frames from the
+  SDK and its input from the CLI through macOS (Accessibility permission for
+  the terminal, and the game window in front for a click). The hello tells the
+  CLI which systems are on: `input_new`, `input_legacy` or both. With Both, the
+  CLI sends the mouse and keyboard through macOS, which both systems read, and
+  mouse look, the wheel, the gamepad and touch through the virtual devices,
+  which only the Input System reads.
+- **In the background.** While the link runs, `Application.runInBackground`
+  is on and the Input System keeps its devices on when the window loses focus
+  (`BackgroundBehavior.IgnoreFocus`), so the game plays beside the terminal.
+  Your settings come back when the link ends.
+- **Aiming.** The playtester can turn the view onto a tagged thing: the tag of
+  any active object, other than Untagged, EditorOnly, MainCamera and Player, is
+  a name it can aim at (letters, digits, `_`, `.` and `-`, at most 32). Set
+  `RavensightPlaytestFrames.Targets` to name things another way.
+
 ## Running the tests
 
 The `Runtime/Core` tests drive `RavensightClient` with a fake transport, a fake
@@ -937,6 +1069,7 @@ On .NET, with the .NET 8 SDK and no Unity:
 ```bash
 Tools/test.sh                 # dotnet test "Tests~/Core"
 Tools/compile-check.sh        # compiles Runtime/Core as C# 7.3 for netstandard2.0
+Tools/unity-compile-check.sh  # every Runtime assembly against an installed Editor and its Input System package
 ```
 
 `Tests~/Core` holds only the .NET project file; the trailing `~` keeps Unity
